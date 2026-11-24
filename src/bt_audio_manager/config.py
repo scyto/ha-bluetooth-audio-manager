@@ -26,7 +26,18 @@ _SETTINGS_KEYS = {
     "reconnect_interval_seconds",
     "reconnect_max_backoff_seconds",
     "scan_duration_seconds",
+    "a2dp_prefer_44k",
+    "volume_lock_level",
+    "lowest_bitrate_reconnect_minutes",
 }
+
+# Minutes a playing speaker may sit at the lowest SBC bitrate before the app
+# reconnects it (0 = never).
+LOWEST_BITRATE_RECONNECT_MAX = 60
+
+# Volume the lock holds MPD at (percent); the stream and the speaker stay at 100.
+VOLUME_LOCK_LEVEL_MIN = 10
+VOLUME_LOCK_LEVEL_MAX = 100
 
 
 @dataclass
@@ -42,6 +53,15 @@ class AppConfig:
     reconnect_interval_seconds: int = 30
     reconnect_max_backoff_seconds: int = 300
     scan_duration_seconds: int = 30
+    # Re-open an A2DP stream a speaker set up itself at 48 kHz so that it
+    # runs at 44.1 kHz (less airtime, no resampling of 44.1 kHz streams).
+    a2dp_prefer_44k: bool = True
+    # Level the per-device volume lock holds MPD's volume at, for every
+    # locked speaker (e.g. below 100 to avoid over-driving an FM transmitter).
+    volume_lock_level: int = 100
+    # Reconnect a playing speaker that stayed this many minutes at the lowest
+    # SBC bitrate (FM transmitters then hiss); 0 = off.
+    lowest_bitrate_reconnect_minutes: int = 5
 
     @property
     def bt_adapter_is_mac(self) -> bool:
@@ -61,6 +81,9 @@ class AppConfig:
             "reconnect_interval_seconds": self.reconnect_interval_seconds,
             "reconnect_max_backoff_seconds": self.reconnect_max_backoff_seconds,
             "scan_duration_seconds": self.scan_duration_seconds,
+            "a2dp_prefer_44k": self.a2dp_prefer_44k,
+            "volume_lock_level": self.volume_lock_level,
+            "lowest_bitrate_reconnect_minutes": self.lowest_bitrate_reconnect_minutes,
         }
 
     def save_settings(self) -> None:
@@ -104,6 +127,19 @@ class AppConfig:
                 config.reconnect_interval_seconds = settings.get("reconnect_interval_seconds", 30)
                 config.reconnect_max_backoff_seconds = settings.get("reconnect_max_backoff_seconds", 300)
                 config.scan_duration_seconds = settings.get("scan_duration_seconds", 30)
+                config.a2dp_prefer_44k = settings.get("a2dp_prefer_44k", True)
+                level = settings.get("volume_lock_level", 100)
+                config.volume_lock_level = (
+                    level if isinstance(level, int) and not isinstance(level, bool)
+                    and VOLUME_LOCK_LEVEL_MIN <= level <= VOLUME_LOCK_LEVEL_MAX
+                    else 100
+                )
+                minutes = settings.get("lowest_bitrate_reconnect_minutes", 5)
+                config.lowest_bitrate_reconnect_minutes = (
+                    minutes if isinstance(minutes, int) and not isinstance(minutes, bool)
+                    and 0 <= minutes <= LOWEST_BITRATE_RECONNECT_MAX
+                    else 5
+                )
                 logger.info("Loaded settings from %s", SETTINGS_PATH)
                 return config
             except (json.JSONDecodeError, KeyError) as e:
