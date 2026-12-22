@@ -37,6 +37,8 @@ class FakeMpd:
 
 def manager_with(mpds):
     manager = BluetoothAudioManager.__new__(BluetoothAudioManager)
+    manager._adapter_lost = False
+    manager._adapter_unpaired = False
     manager._mpd_instances = mpds
     manager.SCAN_RESUME_STAGGER = 0
     return manager
@@ -97,6 +99,8 @@ class RssiBurstTest(unittest.IsolatedAsyncioTestCase):
 
     async def _one_cycle(self, *, running_sinks):
         manager = BluetoothAudioManager.__new__(BluetoothAudioManager)
+        manager._adapter_lost = False
+        manager._adapter_unpaired = False
         manager.RSSI_REFRESH_INTERVAL = 0
         manager.RSSI_REFRESH_DURATION = 0
         manager._scanning = False

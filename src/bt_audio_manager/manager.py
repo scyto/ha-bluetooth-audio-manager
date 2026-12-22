@@ -133,6 +133,9 @@ class BluetoothAudioManager:
         # Adapter re-index handling (see _on_adapter_lifecycle_signal)
         self._adapter_address: str | None = None  # MAC of the adapter we bound to at startup
         self._adapter_lost: bool = False
+        # Adapter missing or replaced: shown on the main page until resolved
+        self._adapter_problem: dict | None = None
+        self._adapter_unpaired: bool = False  # no stored speaker is paired with this adapter
         self._adapter_restart_task: asyncio.Task | None = None
         # Set when the app must restart itself and the Supervisor API is unavailable;
         # __main__ then shuts down cleanly and exits so s6 restarts the service.
@@ -227,7 +230,9 @@ class BluetoothAudioManager:
                     "waiting for it to come back",
                     self._adapter_path, self._adapter_address or "unknown MAC",
                 )
-                self._broadcast_status("Bluetooth adapter disappeared — waiting for it to return")
+                self._set_adapter_problem("missing", self._adapter_address)
+                if self.reconnect_service:
+                    self.reconnect_service.cancel_all()
             return
 
         # InterfacesAdded
@@ -235,11 +240,21 @@ class BluetoothAudioManager:
             return
         if not self._adapter_address:
             return
+        # Also accept the adapter we wanted at startup but had to replace.
+        wanted = {self._adapter_address, (self._adapter_problem or {}).get("expected")}
         props = ifaces.get("org.bluez.Adapter1") or {}
         raw = props.get("Address")
         address = raw.value if hasattr(raw, "value") else raw
-        if not address or str(address).upper() != self._adapter_address:
-            return  # some other adapter — not ours
+        if not address:
+            return
+        if str(address).upper() not in wanted:
+            if self._adapter_lost:
+                # Ours is gone and a different one is here: a swap. Its slot
+                # (hciN) may be ours, but none of our pairings are on it.
+                self._set_adapter_problem(
+                    "changed", self._adapter_address, str(address).upper(),
+                )
+            return  # not ours — never adopt it without the user choosing
         if obj_path == self._adapter_path and not self._adapter_lost:
             return  # nothing changed as far as we know
         if self._adapter_restart_task and not self._adapter_restart_task.done():
@@ -247,7 +262,7 @@ class BluetoothAudioManager:
         logger.warning(
             "Bluetooth adapter %s is back as %s (was %s) — restarting the app "
             "so every Bluetooth object is rebuilt",
-            self._adapter_address, obj_path, self._adapter_path,
+            str(address).upper(), obj_path, self._adapter_path,
         )
         self._adapter_restart_task = asyncio.create_task(
             self._restart_after_adapter_return()
@@ -295,6 +310,123 @@ class BluetoothAudioManager:
                 logger.warning("App restart via %s failed: %s", url, e)
         return False
 
+    @property
+    def adapter_problem(self) -> dict | None:
+        """Why the Bluetooth adapter needs the user's attention, or None."""
+        return self._adapter_problem
+
+    @property
+    def adapter_unusable(self) -> bool:
+        """True while connecting to stored speakers cannot work."""
+        return self._adapter_lost or self._adapter_unpaired
+
+    def _set_adapter_problem(
+        self, kind: str | None, expected: str | None = None, current: str | None = None,
+    ) -> None:
+        """Record the problem (``kind=None`` clears it) and tell the UI."""
+        if kind is None:
+            self._adapter_problem = None
+        else:
+            title, message = {
+                "missing": (
+                    "Bluetooth adapter disconnected",
+                    f"The adapter this app uses ({expected or 'unknown'}) is no longer "
+                    "available. Plug it back in, or go to Settings > Bluetooth Adapters "
+                    "and select another one.",
+                ),
+                "changed": (
+                    "Bluetooth adapter changed",
+                    f"The adapter this app was using ({expected or 'unknown'}) is gone and "
+                    f"a different one ({current or 'unknown'}) was found. Go to Settings > "
+                    "Bluetooth Adapters, select the adapter to use, then pair your "
+                    "speakers again.",
+                ),
+            }[kind]
+            self._adapter_problem = {
+                "kind": kind, "expected": expected, "current": current,
+                "title": title, "message": message,
+            }
+            logger.error("%s: %s", title, message)
+        self.event_bus.emit("adapter_problem", {"problem": self._adapter_problem})
+
+    def _require_usable_adapter(self, *, pairing: bool = False) -> None:
+        """Fail with a clear reason instead of an obscure D-Bus error.
+
+        Pairing is still possible on a replacement found at startup; it is not
+        once the adapter we are bound to has gone.
+        """
+        if self._adapter_lost or (self._adapter_unpaired and not pairing):
+            raise RuntimeError(
+                "The Bluetooth adapter has changed or is missing. Go to Settings > "
+                "Bluetooth Adapters and select the adapter to use."
+            )
+
+    async def _stored_device_paired_here(self) -> bool:
+        """Whether any stored speaker is paired with the adapter in use."""
+        from .bluez.constants import BLUEZ_SERVICE, DEVICE_INTERFACE, OBJECT_MANAGER_INTERFACE
+
+        intro = await self.bus.introspect(BLUEZ_SERVICE, "/")
+        proxy = self.bus.get_proxy_object(BLUEZ_SERVICE, "/", intro)
+        objects = await proxy.get_interface(
+            OBJECT_MANAGER_INTERFACE
+        ).call_get_managed_objects()
+        stored = {d["address"] for d in self.store.devices}
+        for path, ifaces in objects.items():
+            props = ifaces.get(DEVICE_INTERFACE)
+            if (
+                props
+                and path.startswith(self._adapter_path + "/")
+                and _dbus_val(props.get("Address"), "") in stored
+                and _dbus_val(props.get("Paired"), False)
+            ):
+                return True
+        return False
+
+    async def _check_adapter_at_startup(self) -> None:
+        """Notice that the adapter was swapped while the app was not running.
+
+        A chosen adapter (MAC) that is absent is always reported.  In "auto"
+        mode there is no choice to compare with, so compare with the adapter
+        used last time — and stay quiet if the stored speakers are paired with
+        the new one, or there are none, because then nothing is broken.
+        """
+        cfg = self.config
+        current = self._adapter_address
+        if not current:
+            return
+        expected = (cfg.bt_adapter if cfg.bt_adapter_is_mac else cfg.last_adapter).upper()
+        if expected and expected != current:
+            paired_here = True
+            if self.store.devices:
+                try:
+                    paired_here = await self._stored_device_paired_here()
+                except Exception as e:
+                    logger.debug("Could not check pairings on %s: %s", self._adapter_path, e)
+            if cfg.bt_adapter_is_mac or not paired_here:
+                self._adapter_unpaired = not paired_here
+                self._set_adapter_problem("changed", expected, current)
+                return
+        self._remember_adapter(current)
+
+    def _remember_adapter(self, address: str) -> None:
+        if self.config.last_adapter == address:
+            return
+        self.config.last_adapter = address
+        try:
+            self.config.save_settings()
+        except OSError as e:
+            logger.warning("Could not save the adapter in use: %s", e)
+
+    def _adapter_accepted_by_pairing(self) -> None:
+        """The user paired a speaker with a replacement adapter found at startup."""
+        if not self._adapter_problem or self._adapter_lost:
+            return
+        self._adapter_unpaired = False
+        # An explicitly chosen adapter is still missing, so keep saying so.
+        if not self.config.bt_adapter_is_mac:
+            self._remember_adapter(self._adapter_address)
+            self._set_adapter_problem(None)
+
     async def _resolve_adapter_path(self) -> str:
         """Resolve the configured bt_adapter to a BlueZ D-Bus path.
 
@@ -331,9 +463,6 @@ class BluetoothAudioManager:
                 "Configured adapter %s not found — falling back to auto "
                 "(adapter may be disconnected; settings preserved)",
                 cfg.bt_adapter,
-            )
-            self._broadcast_status(
-                f"Configured adapter {cfg.bt_adapter} not found — using default"
             )
             powered = [a for a in adapters if a["powered"]]
             choice = powered[0] if powered else (adapters[0] if adapters else None)
@@ -777,6 +906,11 @@ class BluetoothAudioManager:
                 ", ".join(sorted(reimport_adapters)),
             )
 
+        # After the import above, so a speaker already paired with a replacement
+        # adapter counts; before the reconnect service, which must stay paused
+        # if none is.
+        await self._check_adapter_at_startup()
+
         # 6c. If any device already has an active A2DP transport, signal
         #     PlaybackStatus=Playing so the speaker enables AVRCP volume buttons
         #     immediately (we won't see a State transition signal for transports
@@ -987,6 +1121,7 @@ class BluetoothAudioManager:
         Returns immediately. Devices appear incrementally via WebSocket
         'devices_changed' events. A 'scan_finished' event is emitted when done.
         """
+        self._require_usable_adapter(pairing=True)
         duration = duration or self.config.scan_duration_seconds
 
         # If already scanning, cancel the old scan and start fresh
@@ -1130,6 +1265,7 @@ class BluetoothAudioManager:
 
     async def pair_device(self, address: str) -> dict:
         """Pair, trust, persist, and connect a Bluetooth audio device."""
+        self._require_usable_adapter(pairing=True)
         self._broadcast_status(f"Pairing with {address}...")
         self._a2dp_attempts.pop(address, None)  # fresh pair — reset retry counter
         # Mark as connecting early so the Connected signal fired during pair()
@@ -1151,6 +1287,7 @@ class BluetoothAudioManager:
             await self.store.add_device(address, name)
 
             logger.info("Device %s (%s) paired and stored", address, name)
+            self._adapter_accepted_by_pairing()
             await self._broadcast_all()
 
             # Follow through with full connect + A2DP sink wait
@@ -1185,6 +1322,7 @@ class BluetoothAudioManager:
         _from_reconnect: bool = False,
     ) -> bool:
         """Connect to a paired device and verify A2DP sink appears."""
+        self._require_usable_adapter(pairing=_from_pair)
         # If another connection attempt is already in progress, wait for it
         if not _from_pair and address in self._connecting:
             logger.info("Connection already in progress for %s, waiting...", address)
@@ -1668,7 +1806,13 @@ class BluetoothAudioManager:
         ha_bt_macs = await self._get_ha_bluetooth_macs()
 
         for a in adapters:
-            a["selected"] = a["path"] == self._adapter_path
+            # Match the MAC too: after a swap a different adapter can hold our
+            # path, and calling it "in use" would hide its Select button.
+            a["selected"] = (
+                a["path"] == self._adapter_path
+                and self._adapter_problem is None
+                and self._adapter_address in (None, a["address"].upper())
+            )
             a["ble_scanning"] = a["discovering"]
             a["ha_managed"] = a["address"].upper() in ha_bt_macs
         return adapters

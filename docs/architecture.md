@@ -552,6 +552,8 @@ The `bt_adapter` setting supports three formats:
 - `"AA:BB:CC:DD:EE:FF"` — Select by MAC address (current format)
 - `"hciN"` — Legacy format, auto-migrated to MAC on first read
 
+`last_adapter` holds the MAC used last time, so a swap is noticed in `"auto"` mode too. A missing or replaced adapter is held as `adapter_problem` on the manager, sent to the UI over the WebSocket, and pauses reconnection until the user selects an adapter or the original returns.
+
 ---
 
 ## CI/CD Pipeline

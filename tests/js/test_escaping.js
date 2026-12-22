@@ -42,7 +42,8 @@ global.window = {};
 
 const src = fs.readFileSync(APP_JS, "utf8");
 for (const name of ["escapeHtml", "escapeAttr", "safeJsString",
-                    "buildFeatureBadges", "buildDeviceCard"]) {
+                    "buildFeatureBadges", "buildDeviceCard",
+                    "buildAdapterProblem"]) {
   const m = src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n\\}`));
   if (!m) {
     console.error(`could not extract ${name}() from app.js — did it get renamed?`);
@@ -131,6 +132,13 @@ for (const payload of PAYLOADS) {
         `no injection for ${JSON.stringify(payload)}`,
         `attrs=[${injectedAttrs}] tags=[${injectedTags}]`);
 }
+
+// The adapter error shows server text on the main page.
+const problemHtml = buildAdapterProblem({
+  title: "<img src=x onerror=alert(1)>", message: "<script>alert(1)</script>",
+});
+check(!/<(img|script)/i.test(problemHtml), "adapter error escapes its text");
+check(problemHtml.includes("openAdaptersModal()"), "adapter error links to Bluetooth Adapters");
 
 console.log(failures ? `\n${failures} failing` : "\nall escaping checks passed");
 process.exit(failures ? 1 : 0);

@@ -222,6 +222,12 @@ dialog warns that all current device pairings will be cleared. The add-on
 restarts with the new adapter. The adapter selection is stored by MAC address
 so it survives reboots.
 
+**If the adapter is unplugged or replaced:** a red error stays on the main page
+until it is resolved, and automatic reconnection to your speakers pauses. Plug
+the original adapter back in and the add-on restarts by itself, or use the
+error's **Bluetooth Adapters** button to select another one. Pairings belong to
+an adapter, so speakers must be paired again after changing it.
+
 ## Usage
 
 1. Open the add-on from the Home Assistant sidebar (**BT Audio**)
