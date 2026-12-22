@@ -737,7 +737,6 @@ class BluetoothAudioManager:
         # 4. Load persistent device store
         self.store = PersistenceStore()
         await self.store.load()
-        await self._check_adapter_at_startup()
 
         # 3c. Register null HFP handler to prevent HFP from being established
         #     Speakers like Bose send volume buttons as HFP AT+VGS commands
@@ -906,6 +905,11 @@ class BluetoothAudioManager:
                 "Devices reimported from multiple adapters: %s",
                 ", ".join(sorted(reimport_adapters)),
             )
+
+        # After the import above, so a speaker already paired with a replacement
+        # adapter counts; before the reconnect service, which must stay paused
+        # if none is.
+        await self._check_adapter_at_startup()
 
         # 6c. If any device already has an active A2DP transport, signal
         #     PlaybackStatus=Playing so the speaker enables AVRCP volume buttons

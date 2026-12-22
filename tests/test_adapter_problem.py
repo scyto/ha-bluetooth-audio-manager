@@ -7,6 +7,7 @@ the new adapter had taken the old one's hciN slot, the adapter dialog called it
 """
 
 import asyncio
+import inspect
 import json
 import tempfile
 import unittest
@@ -120,6 +121,15 @@ class SwapWhileStoppedTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(m.adapter_problem["kind"], "changed")
         self.assertTrue(m.adapter_unusable)
         self.assertEqual(m.config.last_adapter, OLD)  # still reported next restart
+
+    async def test_startup_checks_after_import_and_before_reconnecting(self):
+        # A speaker paired with the replacement outside the app is only in the
+        # store once imported; checking earlier would block connecting to it.
+        source = inspect.getsource(BluetoothAudioManager.start)
+        steps = ["Auto-imported paired device", "_check_adapter_at_startup()",
+                 "self.reconnect_service = ReconnectService"]
+        positions = [source.index(step) for step in steps]
+        self.assertEqual(positions, sorted(positions))
 
     async def test_auto_mode_is_quiet_when_nothing_is_broken(self):
         for name, m, paired in (
