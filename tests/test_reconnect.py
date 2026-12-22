@@ -260,6 +260,19 @@ class ExplicitConnectFailureTest(unittest.IsolatedAsyncioTestCase):
 
         manager.reconnect_service.handle_disconnect.assert_not_called()
 
+    async def test_user_disconnect_during_a_connect_is_respected(self):
+        manager = self._manager(auto_reconnect=True)
+
+        async def user_disconnects_meanwhile(address):
+            manager._suppress_auto_reconnect(address)
+            raise OSError("aborted")
+
+        manager._get_or_create_device = user_disconnects_meanwhile
+        with self.assertRaises(OSError):
+            await manager.connect_device(ADDR)
+
+        manager.reconnect_service.handle_disconnect.assert_not_called()
+
     async def test_failure_inside_reconnect_loop_does_not_reschedule(self):
         # The reconnect loop owns its own backoff — rescheduling from inside
         # it would spawn a second loop for the same device.

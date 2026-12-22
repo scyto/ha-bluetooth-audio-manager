@@ -98,6 +98,7 @@ class BluetoothAudioManager:
         self._auto_disconnect_tasks: dict[str, asyncio.Task] = {}  # addr → auto-disconnect timer
         self._suspended_sinks: set[str] = set()  # addresses with suspended sinks
         self._mpd_instances: dict[str, MPDManager] = {}  # addr → per-device MPD
+        self._stream_restart_tasks: dict[str, asyncio.Task] = {}  # addr → re-open after a move back
         self._mpd_start_locks: dict[str, asyncio.Lock] = {}  # addr → serialises MPD starts
         self._mpd_self_heal_at: dict[str, float] = {}  # addr → monotonic time of last self-heal
         self._mpd_missing_since: dict[str, float] = {}  # addr → monotonic time MPD was first seen missing
@@ -155,6 +156,11 @@ class BluetoothAudioManager:
     def _reschedule_failed_explicit_connect(self, address: str) -> None:
         """Restore automatic recovery after an explicit connection failure."""
         if not self.reconnect_service or not self.config.auto_reconnect:
+            return
+        if address in self._suppress_reconnect and not self._suppression_is_stale(address):
+            # connect_device() cleared the flag when it started, so it was set
+            # by a disconnect the user asked for while we were connecting.
+            logger.info("Not retrying %s: the user disconnected it meanwhile", address)
             return
         logger.info(
             "Explicit connection to %s failed; restoring auto-reconnect", address
@@ -622,6 +628,7 @@ class BluetoothAudioManager:
             self.pulse.on_sink_state_change(self._on_pa_sink_running)
             self.pulse.on_sink_idle(self._on_pa_sink_idle)
             self.pulse.set_stream_owner_resolver(self._mpd_stream_owner)
+            self.pulse.on_stream_moved_back(self._on_mpd_stream_moved_back)
             await self.pulse.start_event_monitor()
         except Exception as e:
             logger.warning("PulseAudio connection failed (will retry): %s", e)
@@ -1003,6 +1010,29 @@ class BluetoothAudioManager:
         self._last_rssi_refresh_start = time.time()
         self.event_bus.emit("scan_started", {"duration": duration})
         self._scan_task = asyncio.create_task(self._run_scan(duration, resume=playing))
+
+    STREAM_MOVE_RESTART_DELAY = 2.0  # seconds after a move back before re-opening MPD's output
+
+    def _on_mpd_stream_moved_back(self, address: str) -> None:
+        """Re-open a speaker's MPD output after its stream strayed.
+
+        A moved stream has been seen to carry only silence afterwards while
+        MPD, and so Home Assistant, kept reporting "playing" (#318).
+        """
+        task = self._stream_restart_tasks.get(address)
+        if task and not task.done():
+            return
+        self._stream_restart_tasks[address] = asyncio.create_task(
+            self._restart_mpd_after_move(address)
+        )
+
+    async def _restart_mpd_after_move(self, address: str) -> None:
+        await asyncio.sleep(self.STREAM_MOVE_RESTART_DELAY)
+        mpd = self._mpd_instances.get(address)
+        if mpd is None or not mpd.is_running:
+            return
+        if await mpd.restart_playback():
+            logger.info("Re-opened the MPD stream for %s after it was moved back", address)
 
     async def _playing_mpd_addresses(self) -> list[str]:
         """Speakers whose MPD daemon is currently playing."""

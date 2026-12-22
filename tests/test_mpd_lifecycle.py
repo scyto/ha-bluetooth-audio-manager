@@ -292,6 +292,19 @@ class TestSpeakerInitiatedReconnect(unittest.IsolatedAsyncioTestCase):
         manager._apply_idle_mode.assert_awaited_once_with(ADDR)
         manager._start_mpd_if_enabled.assert_awaited_once_with(ADDR)
 
+    async def test_connected_signal_leads_to_mpd_start(self):
+        # The whole path from the BlueZ signal handler, not just its last step.
+        for transport_ready in (True, False):
+            with self.subTest(transport_ready=transport_ready):
+                manager = self.build()
+                manager._broadcast_all = AsyncMock()
+                manager._get_or_create_device = AsyncMock()
+                manager._should_disconnect_hfp = lambda address: False
+                manager._get_audio_profile = lambda address: "a2dp"
+                manager._ensure_a2dp_transport = AsyncMock(return_value=transport_ready)
+                await manager._on_device_connected_async(ADDR)
+                self.assertEqual(manager._start_mpd_if_enabled.await_count, int(transport_ready))
+
     async def test_no_sink_no_start(self):
         manager = self.build(sink=None)
         await manager._finish_a2dp_reconnect(ADDR)

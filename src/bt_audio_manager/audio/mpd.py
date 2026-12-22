@@ -340,14 +340,31 @@ class MPDManager:
 
         Used after a Bluetooth discovery scan, which can stall the A2DP link
         long enough that MPD's output never recovers on its own (#319).
-        Equivalent to what a fresh ``media_player.play_media`` achieves.
+
+        Only acts while MPD is playing *now*, so a stream the user paused or
+        stopped in the meantime stays that way.  Media with a known length
+        continues where it was; live streams have no position to return to.
         """
         await self._ensure_connected()
         if not self._client:
             return False
         try:
+            status = await self._client.status()
+            if status.get("state") != "play":
+                return False
+            song = status.get("song")
+            seekable = song is not None and float(status.get("duration") or 0) > 0
             await self._client.stop()
             await asyncio.sleep(0.5)
+            if seekable:
+                try:
+                    # seek also starts playback from the stopped state
+                    await self._client.seek(song, status.get("elapsed", "0"))
+                    return True
+                except Exception as e:
+                    if self._is_connection_error(e):
+                        raise
+                    logger.debug("MPD seek after restart failed (port %d): %s", self._port, e)
             await self._client.play()
             return True
         except Exception as e:

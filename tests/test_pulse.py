@@ -189,6 +189,33 @@ class TestMpdStreamPinning(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await manager._pin_all_mpd_streams(), 2)
         self.assertEqual(sorted(manager._pulse.moves), [(10, 1), (11, 2)])
 
+    async def test_stream_is_bound_to_its_own_sink_once(self):
+        stream = _mpd_stream(10, sink=1, mac=A)
+        stream.volume = SimpleNamespace(values=[1.0, 1.0])
+        stream.channel_list, stream.mute = ["front-left", "front-right"], 0
+        manager = self.build([_sink(1, A), _sink(3, C)], [stream])
+        writes = []
+
+        async def read():
+            return []
+
+        async def write(entry, mode, apply_immediately):
+            writes.append((entry.name, entry.device, mode, apply_immediately))
+
+        manager._pulse.stream_restore_read = read
+        manager._pulse.stream_restore_write = write
+        await manager._pin_mpd_stream(10)
+        await manager._pin_mpd_stream(10)
+        self.assertEqual(
+            writes, [(f"bt-audio-manager:{A}", _sink(1, A).name, "replace", True)])
+
+    async def test_moving_a_stream_back_is_reported(self):
+        manager = self.build([_sink(1, A), _sink(3, C)], [_mpd_stream(10, sink=3, mac=A)])
+        moved = []
+        manager.on_stream_moved_back(moved.append)
+        await manager._pin_mpd_stream(10)
+        self.assertEqual(moved, [A])
+
     async def test_mac_case_does_not_matter(self):
         manager = self.build([_sink(1, A), _sink(3, C)], [_mpd_stream(10, sink=3, mac=A.lower())])
         self.assertTrue(await manager._pin_mpd_stream(10))

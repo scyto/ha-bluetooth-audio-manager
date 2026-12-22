@@ -11,6 +11,7 @@ import logging
 import os
 from collections.abc import Awaitable, Callable
 
+import pulsectl
 from pulsectl_asyncio import PulseAsync
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,9 @@ class PulseAudioManager:
         self._idle_callback = None
         # stream index → monotonic times we moved it back to its own sink (#318)
         self._pin_history: dict[int, list[float]] = {}
+        # stream indexes already bound to their speaker's sink (stream-restore)
+        self._bound_streams: set[int] = set()
+        self._stream_moved_callback: Callable[[str], None] | None = None
         # Optional fallback for _stream_owner(): proplist → speaker MAC
         self._stream_owner_resolver: Callable[[dict], str | None] | None = None
         # Cached `pactl list sinks` sample specs (see list_bt_sinks)
@@ -264,6 +268,7 @@ class PulseAudioManager:
                             await self._pin_mpd_stream(event.index)
                         elif event.facility == "sink_input" and event.t == "remove":
                             self._pin_history.pop(event.index, None)
+                            self._bound_streams.discard(event.index)
                 finally:
                     _pe.close()
             except asyncio.CancelledError:
@@ -597,10 +602,21 @@ class PulseAudioManager:
     # correctly.  Each of our MPD streams carries its owner's MAC in
     # module-stream-restore.id (see MPDManager._daemon_env), so a stream on
     # the wrong sink can be recognised and moved straight back.
+    #
+    # Moving back is only the safety net.  A sink that a client names when it
+    # opens a stream does not become the stream's *preferred* sink, so a
+    # stream on the default sink follows every default change.  Writing the
+    # stream's module-stream-restore entry with its own sink as device, and
+    # applying it immediately, sets the preferred sink, and the stream then
+    # stays put (see _bind_stream).
 
     MPD_STREAM_ID_PREFIX = "bt-audio-manager:"
     PIN_MAX_MOVES = 3  # moves per stream within PIN_WINDOW before giving up
     PIN_WINDOW = 60.0
+
+    def on_stream_moved_back(self, callback: Callable[[str], None]) -> None:
+        """``callback(address)`` after that speaker's MPD stream was moved back."""
+        self._stream_moved_callback = callback
 
     def set_stream_owner_resolver(self, resolver: Callable[[dict], str | None]) -> None:
         """Fallback used when a stream carries no module-stream-restore.id."""
@@ -658,6 +674,7 @@ class PulseAudioManager:
         own_prefix = f"bluez_sink.{address.replace(':', '_')}."
         current = await self._pulse.sink_info(stream.sink)
         if current.name.upper().startswith(own_prefix.upper()):
+            await self._bind_stream(stream, address, current.name)
             return False
         target = next(
             (s for s in await self._pulse.sink_list()
@@ -693,6 +710,44 @@ class PulseAudioManager:
             "MPD stream for %s was playing on %s — moved back to %s",
             address, current.name, target.name,
         )
+        await self._bind_stream(stream, address, target.name)
+        if self._stream_moved_callback:
+            try:
+                self._stream_moved_callback(address)
+            except Exception as e:
+                logger.debug("Stream-moved callback failed for %s: %s", address, e)
+        return True
+
+    async def _bind_stream(self, stream, address: str, sink_name: str) -> bool:
+        """Make *sink_name* the MPD stream's preferred sink (once per stream)."""
+        if stream.index in self._bound_streams:
+            return False
+        # Marked first: a failure is not retried on every "change" event.
+        self._bound_streams.add(stream.index)
+        name = stream.proplist.get("module-stream-restore.id")
+        if not name:
+            return False  # recognised by PID only; it has no entry of its own
+        try:
+            entry = next(
+                (e for e in await self._pulse.stream_restore_read() if e.name == name),
+                None,
+            )
+            if entry is None:
+                entry = pulsectl.PulseExtStreamRestoreInfo(
+                    name, volume=list(stream.volume.values),
+                    channel_list=stream.channel_list, mute=bool(stream.mute),
+                    device=sink_name,
+                )
+            else:
+                entry.device = sink_name
+            # "replace": "merge" leaves an existing entry untouched
+            await self._pulse.stream_restore_write(
+                entry, mode="replace", apply_immediately=True,
+            )
+        except Exception as e:
+            logger.info("Could not bind the MPD stream for %s to %s: %s", address, sink_name, e)
+            return False
+        logger.info("MPD stream for %s bound to %s", address, sink_name)
         return True
 
     async def _normalize_new_mpd_stream(self, stream_index: int) -> bool:
