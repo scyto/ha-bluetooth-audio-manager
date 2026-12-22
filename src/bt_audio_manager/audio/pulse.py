@@ -85,7 +85,8 @@ class PulseAudioManager:
         self._stream_owner_resolver: Callable[[dict], str | None] | None = None
         # Cached `pactl list sinks` sample specs (see list_bt_sinks)
         self._spec_cache: dict[str, dict] = {}
-        self._spec_cache_at: float = 0.0
+        self._spec_sink_index: dict[str, int] = {}  # sink name → index its spec was read for
+        self._spec_failed_at: float | None = None
 
     async def connect(self) -> None:
         """Connect to the PulseAudio server.
@@ -283,24 +284,39 @@ class PulseAudioManager:
                     return
                 retry_delay = min(retry_delay * 2, 30)
 
-    SPEC_CACHE_TTL = 300.0  # seconds
+    SPEC_RETRY_AFTER_FAILURE = 300.0  # seconds
 
-    async def _cached_sample_specs(self, bt_sink_names: list[str]) -> dict[str, dict]:
-        """Sample specs, re-reading ``pactl list sinks`` only when needed.
+    async def _cached_sample_specs(self, bt_sinks: dict[str, int]) -> dict[str, dict]:
+        """Sample specs, running ``pactl list sinks`` only when a sink is new.
+
+        *bt_sinks* maps Bluetooth sink name to PulseAudio sink index.
 
         list_bt_sinks() runs every 5 s (sink poll) plus on every API/UI read,
-        and each call used to spawn a ``pactl`` client.  A sink's sample
-        spec only changes when the sink itself is (re)created, so re-read
-        when an unknown Bluetooth sink shows up, or after SPEC_CACHE_TTL.
+        and running pactl while audio plays was reported to cause a short
+        dropout (#319).  A sink's sample spec is fixed for its lifetime, and
+        a recreated sink gets a new index, so there is no periodic re-read.
+        If pactl fails, wait SPEC_RETRY_AFTER_FAILURE before trying again.
         """
+        if all(
+            name in self._spec_cache and self._spec_sink_index.get(name) == index
+            for name, index in bt_sinks.items()
+        ):
+            return self._spec_cache
         now = asyncio.get_running_loop().time()
-        stale = now - self._spec_cache_at > self.SPEC_CACHE_TTL
-        unknown = any(name not in self._spec_cache for name in bt_sink_names)
-        if stale or unknown:
-            specs = await self._pactl_sample_specs()
-            if specs or stale:
-                self._spec_cache = specs
-                self._spec_cache_at = now
+        if (
+            self._spec_failed_at is not None
+            and now - self._spec_failed_at < self.SPEC_RETRY_AFTER_FAILURE
+        ):
+            return self._spec_cache
+        specs = await self._pactl_sample_specs()
+        if not specs:
+            self._spec_failed_at = now
+            return self._spec_cache
+        self._spec_failed_at = None
+        self._spec_cache = specs
+        # Only sinks pactl reported: one created after sink_list() ran is
+        # picked up on the next call.
+        self._spec_sink_index = {n: i for n, i in bt_sinks.items() if n in specs}
         return self._spec_cache
 
     async def _pactl_sample_specs(self) -> dict[str, dict]:
@@ -362,7 +378,7 @@ class PulseAudioManager:
         """List all Bluetooth A2DP sinks currently available."""
         sinks = await self._pulse.sink_list()
         sample_specs = await self._cached_sample_specs(
-            [s.name for s in sinks if "bluez" in s.name.lower()]
+            {s.name: s.index for s in sinks if "bluez" in s.name.lower()}
         )
         bt_sinks = []
         for sink in sinks:

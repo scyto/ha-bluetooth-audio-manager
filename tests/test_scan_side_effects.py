@@ -134,24 +134,33 @@ class RssiBurstTest(unittest.IsolatedAsyncioTestCase):
 class SampleSpecCacheTest(unittest.IsolatedAsyncioTestCase):
     """Sink listing used to spawn a pactl client on every call (5 s poll + API)."""
 
-    async def test_pactl_only_reread_for_new_sinks_or_after_ttl(self):
+    A_SINK, B_SINK = "bluez_sink.A.a2dp_sink", "bluez_sink.B.a2dp_sink"
+    SPEC = {"format": "s16le", "rate": 44100, "channels": 2}
+
+    async def reads(self, manager, at, sinks):
+        """pactl runs so far, after listing *sinks* at time *at*."""
+        with patch.object(asyncio.get_running_loop(), "time", return_value=at):
+            await manager._cached_sample_specs(sinks)
+        return manager._pactl_sample_specs.await_count
+
+    async def test_pactl_runs_only_for_new_or_recreated_sinks(self):
         manager = PulseAudioManager()
-        spec = {"format": "s16le", "rate": 44100, "channels": 2}
-        manager._pactl_sample_specs = AsyncMock(return_value={"bluez_sink.A.a2dp_sink": spec})
-        loop = asyncio.get_running_loop()
+        manager._pactl_sample_specs = AsyncMock(
+            return_value={self.A_SINK: self.SPEC, self.B_SINK: self.SPEC})
+        self.assertEqual(await self.reads(manager, 1000.0, {}), 0)
+        self.assertEqual(await self.reads(manager, 1000.0, {self.A_SINK: 1}), 1)
+        # never on a timer, however long it plays
+        self.assertEqual(await self.reads(manager, 90_000.0, {self.A_SINK: 1}), 1)
+        self.assertEqual(await self.reads(manager, 90_001.0, {self.A_SINK: 1, self.B_SINK: 2}), 2)
+        # same name, new index: the speaker reconnected
+        self.assertEqual(await self.reads(manager, 90_002.0, {self.A_SINK: 5, self.B_SINK: 2}), 3)
 
-        with patch.object(loop, "time", return_value=1000.0):
-            await manager._cached_sample_specs(["bluez_sink.A.a2dp_sink"])
-            await manager._cached_sample_specs(["bluez_sink.A.a2dp_sink"])
-        self.assertEqual(manager._pactl_sample_specs.await_count, 1)
-
-        with patch.object(loop, "time", return_value=1001.0):
-            await manager._cached_sample_specs(["bluez_sink.A.a2dp_sink", "bluez_sink.B.a2dp_sink"])
-        self.assertEqual(manager._pactl_sample_specs.await_count, 2)  # unknown sink
-
-        with patch.object(loop, "time", return_value=1001.0 + manager.SPEC_CACHE_TTL + 1):
-            await manager._cached_sample_specs(["bluez_sink.A.a2dp_sink"])
-        self.assertEqual(manager._pactl_sample_specs.await_count, 3)  # TTL
+    async def test_failing_pactl_is_not_hammered(self):
+        manager = PulseAudioManager()
+        manager._pactl_sample_specs = AsyncMock(return_value={})
+        self.assertEqual(await self.reads(manager, 1000.0, {self.A_SINK: 1}), 1)
+        self.assertEqual(await self.reads(manager, 1005.0, {self.A_SINK: 1}), 1)
+        self.assertEqual(await self.reads(manager, 1301.0, {self.A_SINK: 1}), 2)
 
 
 if __name__ == "__main__":
