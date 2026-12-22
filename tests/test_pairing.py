@@ -247,6 +247,18 @@ class AdapterModuleTest(unittest.IsolatedAsyncioTestCase):
         await adapter.get_audio_devices(cod_fallback=True)
         self.assertEqual(adapter.speakers_not_pairing, {})
 
+    async def test_hint_is_dropped_when_classic_uses_another_address(self):
+        def classic(name):
+            return {"Address": ("s", "AA:BB:CC:DD:EE:FF"), "Name": ("s", name),
+                    "UUIDs": ("as", [A2DP_SINK])}
+        for name, left in (("Bose Micro SoundLink", 0), ("Jabra", 1)):
+            for order in (1, -1):  # whichever BlueZ lists first
+                objects = dict([("/org/bluez/hci0/dev_le", le_speaker()),
+                                ("/org/bluez/hci0/dev_classic", classic(name))][::order])
+                adapter = BluezAdapter(bus_with(objects), "/org/bluez/hci0")
+                await adapter.get_audio_devices(cod_fallback=True)
+                self.assertEqual(len(adapter.speakers_not_pairing), left)
+
     async def test_scan_cancelled_while_starting_can_be_stopped(self):
         adapter = BluezAdapter(MagicMock(), "/org/bluez/hci0")
         iface = adapter._adapter_iface = MagicMock()

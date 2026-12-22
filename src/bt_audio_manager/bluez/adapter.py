@@ -398,6 +398,13 @@ class BluezAdapter:
                 }
             )
 
+        # Some speakers use a different address for LE, so match by name too.
+        accepted = {d["name"].casefold() for d in devices}
+        self._not_pairing = {
+            addr: name for addr, name in self._not_pairing.items()
+            if name.casefold() not in accepted
+        }
+
         if not self._discovering:
             parts = [
                 f"{len(objects)} BlueZ objects scanned",
