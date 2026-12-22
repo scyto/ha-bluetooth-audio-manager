@@ -21,8 +21,11 @@ class RestartPlaybackTest(unittest.IsolatedAsyncioTestCase):
             status=AsyncMock(return_value=status), stop=AsyncMock(),
             play=AsyncMock(), seek=client.get("seek", AsyncMock()),
         )
-        with patch("bt_audio_manager.audio.mpd.asyncio.sleep", AsyncMock()):
-            return await mpd.restart_playback(), mpd._client
+        with patch("bt_audio_manager.audio.mpd.asyncio.sleep", AsyncMock()) as sleep:
+            result = await mpd.restart_playback()
+        # A gap after our stop would let us override what the user does in it.
+        sleep.assert_not_called()
+        return result, mpd._client
 
     async def test_stopped_or_paused_playback_is_left_alone(self):
         for state in ("stop", "pause"):

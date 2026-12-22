@@ -354,8 +354,10 @@ class MPDManager:
                 return False
             song = status.get("song")
             seekable = song is not None and float(status.get("duration") or 0) > 0
+            # No pause between stop and play: a stop or track change by the
+            # user in that gap would be overridden, and MPD cannot tell their
+            # stop from ours.  stop alone already closes the output.
             await self._client.stop()
-            await asyncio.sleep(0.5)
             if seekable:
                 try:
                     # seek also starts playback from the stopped state
