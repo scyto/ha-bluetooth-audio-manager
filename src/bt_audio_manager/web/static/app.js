@@ -104,7 +104,7 @@ function switchView(viewName) {
 // Section 4: Toast Notifications
 // ============================================
 
-function showToast(message, level = "info") {
+function showToast(message, level = "info", delay = 5000) {
   const container = $("#toast-container");
   const icons = {
     info: "fas fa-info-circle text-primary",
@@ -132,7 +132,7 @@ function showToast(message, level = "info") {
   `;
 
   container.appendChild(toastEl);
-  const toast = new bootstrap.Toast(toastEl, { delay: 5000 });
+  const toast = new bootstrap.Toast(toastEl, { delay });
   toastEl.addEventListener("hidden.bs.toast", () => toastEl.remove());
   toast.show();
 }
@@ -438,6 +438,7 @@ function buildDeviceCard(d) {
     : d.paired
       ? "Paired"
       : "Discovered";
+  const safeAdapter = safeJsString(d.adapter || "");
 
   // --- Kebab menu (paired/stored only) ---
   let kebab = "";
@@ -464,14 +465,14 @@ function buildDeviceCard(d) {
           <i class="fas fa-ellipsis-v"></i>
         </button>
         <ul class="dropdown-menu dropdown-menu-end">
-          <li><a class="dropdown-item" href="#" onclick="openDeviceSettings('${safeAddr}', '${safeName}', '${audioProfile}', '${idleMode}', '${kaMethod}', ${powerSaveDelay}, ${autoDisconnectMinutes}, ${mpdEnabled}, '${mpdPort}', ${mpdHwVolume}, ${avrcpEnabled}, '${uuidsJson}'); return false;">
+          ${d.leftover ? "" : `<li><a class="dropdown-item" href="#" onclick="openDeviceSettings('${safeAddr}', '${safeName}', '${audioProfile}', '${idleMode}', '${kaMethod}', ${powerSaveDelay}, ${autoDisconnectMinutes}, ${mpdEnabled}, '${mpdPort}', ${mpdHwVolume}, ${avrcpEnabled}, '${uuidsJson}'); return false;">
             <i class="fas fa-cog me-2"></i>Settings
-          </a></li>
-          ${d.connected ? `<li><a class="dropdown-item" href="#" onclick="forceReconnectDevice('${safeAddr}'); return false;">
+          </a></li>`}
+          ${d.connected && !d.leftover ? `<li><a class="dropdown-item" href="#" onclick="forceReconnectDevice('${safeAddr}'); return false;">
             <i class="fas fa-sync me-2"></i>Force Reconnect
           </a></li>` : ""}
-          <li><hr class="dropdown-divider"></li>
-          <li><a class="dropdown-item text-danger" href="#" onclick="forgetDevice('${safeAddr}'); return false;">
+          ${d.leftover ? "" : '<li><hr class="dropdown-divider"></li>'}
+          <li><a class="dropdown-item text-danger" href="#" onclick="forgetDevice('${safeAddr}', '${safeAdapter}'); return false;">
             <i class="fas fa-trash me-2"></i>Forget Device
           </a></li>
         </ul>
@@ -497,7 +498,9 @@ function buildDeviceCard(d) {
   // --- Profiles text (always rendered in a fixed-height slot) ---
   const profiles = profileLabels(d.uuids);
   let profilesHtml = "";
-  if (d.cod_matched && !d.paired) {
+  if (d.other_adapter) {
+    profilesHtml = `<span class="text-warning-emphasis"><i class="fas fa-info-circle me-1"></i>Paired on ${escapeHtml(d.adapter)}, not the adapter in use</span>`;
+  } else if (d.cod_matched && !d.paired) {
     profilesHtml = '<span class="text-warning-emphasis"><i class="fas fa-info-circle me-1"></i>Detected by device class \u2014 pair to confirm audio support</span>';
   } else if (d.paired && !profiles) {
     profilesHtml = '<span class="text-warning-emphasis"><i class="fas fa-exclamation-triangle me-1"></i>Paired but no audio profiles found</span>';
@@ -541,13 +544,21 @@ function buildDeviceCard(d) {
   // --- Action buttons ---
   let actionsHtml = "";
   const actionAddr = safeJsString(d.address);
-  if (d.connected) {
+  if (d.leftover) {
+    // Connect would use the adapter in use, not this pairing, so only offer
+    // to clear it.
+    actionsHtml = `
+      <button type="button" class="btn btn-sm btn-outline-danger" onclick="forgetDevice('${actionAddr}', '${safeAdapter}')">
+        <i class="fas fa-trash me-1"></i>Forget
+      </button>
+    `;
+  } else if (d.connected) {
     actionsHtml = `
       <button type="button" class="btn btn-sm btn-outline-danger" onclick="disconnectDevice('${actionAddr}')">
         <i class="fas fa-unlink me-1"></i>Disconnect
       </button>
     `;
-  } else if (d.paired || d.stored) {
+  } else if (d.paired) {
     actionsHtml = `
       <button type="button" class="btn btn-sm btn-success" onclick="connectDevice('${actionAddr}')">
         <i class="fas fa-link me-1"></i>Connect
@@ -558,9 +569,9 @@ function buildDeviceCard(d) {
       <button type="button" class="btn btn-sm btn-primary" onclick="pairDevice('${actionAddr}')">
         <i class="fas fa-handshake me-1"></i>Pair
       </button>
-      <button type="button" class="btn btn-sm btn-outline-secondary" onclick="dismissDevice('${actionAddr}')" title="Dismiss">
+      ${d.stored ? "" : `<button type="button" class="btn btn-sm btn-outline-secondary" onclick="dismissDevice('${actionAddr}', '${safeAdapter}')" title="Dismiss">
         <i class="fas fa-times"></i>
-      </button>
+      </button>`}
     `;
   }
 
@@ -656,7 +667,12 @@ function renderAdaptersModal(adapters) {
           ? `<button type="button" class="btn btn-sm btn-primary" onclick="selectAdapter('${safeJsString(a.address)}', '${safeJsString(displayLabel)}')">
                <i class="fas fa-check me-1"></i>Select
              </button>`
-          : "";
+          : a.selected && !a.locked
+            ? `<button type="button" class="btn btn-sm btn-outline-primary" onclick="lockAdapter('${safeJsString(a.address)}')"
+                       title="Chosen automatically. Lock it in so adding another adapter cannot change it.">
+                 <i class="fas fa-lock me-1"></i>Always use this
+               </button>`
+            : "";
 
       return `
         <div class="card adapter-card mb-2">
@@ -938,8 +954,27 @@ function updateLogsCount() {
 // Section 11: Actions
 // ============================================
 
-async function scanDevices() {
+function audioIsPlaying() {
+  return currentSinks.some((s) => s.state === "running");
+}
+
+function scanDevices() {
   if (isScanning) return;
+  if (audioIsPlaying()) {
+    new bootstrap.Modal("#scanWarningModal").show();
+    return;
+  }
+  startScan();
+}
+
+function notPairingMessage(names) {
+  if (!names || !names.length) return "";
+  const one = names.length === 1;
+  return `${names.join(", ")} ${one ? "is" : "are"} nearby but not in pairing mode. ` +
+    `Put ${one ? "it" : "them"} in pairing mode and scan again.`;
+}
+
+async function startScan() {
   try {
     const result = await apiPost("/api/scan");
     if (result.scanning) {
@@ -985,19 +1020,21 @@ async function forceReconnectDevice(address) {
   }
 }
 
-async function dismissDevice(address) {
+async function dismissDevice(address, adapter) {
   try {
-    await apiPost("/api/forget", { address });
+    await apiPost("/api/forget", { address, adapter });
   } catch (e) {
     showToast(`Dismiss failed: ${e.message}`, "error");
   }
 }
 
 let _pendingForgetAddress = null;
+let _pendingForgetAdapter = null;
 
-function forgetDevice(address) {
+function forgetDevice(address, adapter) {
   _pendingForgetAddress = address;
-  $("#forget-device-address").textContent = address;
+  _pendingForgetAdapter = adapter;
+  $("#forget-device-address").textContent = adapter ? `${address} on ${adapter}` : address;
   new bootstrap.Modal("#forgetDeviceModal").show();
 }
 
@@ -1007,7 +1044,7 @@ async function doForgetDevice() {
   _pendingForgetAddress = null;
   bootstrap.Modal.getInstance($("#forgetDeviceModal"))?.hide();
   try {
-    await apiPost("/api/forget", { address });
+    await apiPost("/api/forget", { address, adapter: _pendingForgetAdapter });
   } catch (e) {
     showToast(`Forget failed: ${e.message}`, "error");
   }
@@ -1029,6 +1066,21 @@ async function selectAdapter(adapterMac, displayLabel) {
   _pendingAdapterLabel = displayLabel;
   $("#switch-adapter-name").textContent = displayLabel;
   new bootstrap.Modal("#adapterSwitchModal").show();
+}
+
+async function lockAdapter(adapterMac) {
+  try {
+    const result = await apiPost("/api/set-adapter", { adapter: adapterMac });
+    if (result.restart_required) {
+      showBanner("Restarting app with new adapter...");
+      apiPost("/api/restart").catch(() => {});
+      return;
+    }
+    showToast("This adapter will always be used.", "success");
+    loadAdapters();
+  } catch (e) {
+    showToast(`Could not lock in the adapter: ${e.message}`, "error");
+  }
 }
 
 async function doAdapterSwitch(adapterMac, displayLabel, clean) {
@@ -1322,6 +1374,8 @@ function connectWebSocket() {
         setScanningState(false);
         if (msg.error) {
           showToast(`Scan failed: ${msg.error}`, "error");
+        } else if (msg.not_pairing?.length) {
+          showToast(notPairingMessage(msg.not_pairing), "warning", 15000);
         }
         break;
       case "scan_state":
@@ -1476,6 +1530,12 @@ document.addEventListener("DOMContentLoaded", () => {
   if (confirmForgetBtn) {
     confirmForgetBtn.addEventListener("click", () => doForgetDevice());
   }
+
+  // Wire up "scan anyway" button
+  $("#btn-confirm-scan")?.addEventListener("click", () => {
+    bootstrap.Modal.getInstance($("#scanWarningModal"))?.hide();
+    startScan();
+  });
 
   // Wire up adapter-switch confirmation button
   const confirmSwitchBtn = $("#btn-confirm-adapter-switch");

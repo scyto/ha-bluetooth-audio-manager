@@ -143,6 +143,7 @@ class BluetoothAudioManager:
         # Scanning state
         self._scanning: bool = False
         self._scan_task: asyncio.Task | None = None
+        self._scan_resume: list[str] = []  # streams to restart when the scan ends
         self._scan_debounce_handle: asyncio.TimerHandle | None = None
         self._pending_toasts: list[dict] = []  # toasts queued before any WS client connects
 
@@ -1125,13 +1126,7 @@ class BluetoothAudioManager:
         duration = duration or self.config.scan_duration_seconds
 
         # If already scanning, cancel the old scan and start fresh
-        if self._scanning and self._scan_task and not self._scan_task.done():
-            self._scan_task.cancel()
-            try:
-                await self._scan_task
-            except asyncio.CancelledError:
-                pass
-            await self.adapter.stop_discovery()
+        await self._stop_scan()
 
         playing = await self._playing_mpd_addresses()
         if playing:
@@ -1142,9 +1137,30 @@ class BluetoothAudioManager:
             )
 
         self._scanning = True
+        self._scan_resume = playing
         self._last_rssi_refresh_start = time.time()
         self.event_bus.emit("scan_started", {"duration": duration})
         self._scan_task = asyncio.create_task(self._run_scan(duration, resume=playing))
+
+    async def _stop_scan(self) -> list[str] | None:
+        """Cancel the user scan, if one is running.
+
+        Returns the streams the caller must restart afterwards, or None when
+        no scan was running.
+        """
+        task = self._scan_task
+        if not self._scanning or not task or task.done():
+            return None
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        await self.adapter.stop_discovery()
+        # _run_scan() clears these too, but not if cancelled before it began.
+        self._scanning = False
+        self._cancel_scan_debounce()
+        return self._scan_resume
 
     STREAM_MOVE_RESTART_DELAY = 2.0  # seconds after a move back before re-opening MPD's output
 
@@ -1206,9 +1222,12 @@ class BluetoothAudioManager:
         try:
             await self.adapter.start_discovery()
             await asyncio.sleep(duration)
+            # Look once more while discovery is on: BlueZ drops RSSI when it
+            # stops, and with it the proof that a speaker is really in range.
+            await self._broadcast_devices(cod_fallback=True)
         except asyncio.CancelledError:
-            # Superseded by a new scan (which re-collects the playing streams
-            # and resumes them itself) or shutting down — no resume here.
+            # Superseded by a new scan (which re-collects the playing streams)
+            # or by pairing (which resumes them itself), or shutting down.
             cancelled = True
             logger.info("Scan cancelled")
             return
@@ -1228,7 +1247,10 @@ class BluetoothAudioManager:
 
         # Final broadcast after scan completes (with CoD fallback)
         await self._broadcast_devices(cod_fallback=True)
-        self.event_bus.emit("scan_finished", {})
+        self.event_bus.emit(
+            "scan_finished",
+            {"not_pairing": sorted(self.adapter.speakers_not_pairing.values())},
+        )
 
     def _schedule_scan_broadcast(self) -> None:
         """Schedule a debounced device broadcast during scanning.
@@ -1263,6 +1285,39 @@ class BluetoothAudioManager:
         """Whether a background scan is currently in progress."""
         return self._scanning
 
+    PAIR_RETRY_DELAY = 2.0  # seconds before trying again after a page timeout
+
+    async def _pair_with_retry(self, device: BluezDevice, address: str) -> None:
+        """Pair, trying once more if the speaker did not answer the page.
+
+        A speaker often misses the first page while it is still handling the
+        inquiry that found it, or has just entered pairing mode.
+        """
+        try:
+            await device.pair()
+        except DBusError as e:
+            if "page timeout" not in str(e).lower().replace("-", " "):
+                raise
+            logger.info("%s did not answer (%s), trying once more", address, e)
+            self._broadcast_status(f"{address} did not answer, trying again...")
+            await asyncio.sleep(self.PAIR_RETRY_DELAY)
+            await device.pair()
+
+    async def _drop_wrapper_on_other_adapter(self, address: str) -> None:
+        """Forget a wrapper bound to another adapter's copy of this speaker.
+
+        Otherwise pairing would find that copy "already paired" and never pair
+        with the adapter in use.
+        """
+        device = self.managed_devices.get(address)
+        if (
+            device
+            and not device.path.startswith(self._adapter_path + "/")
+            and await self._find_device_adapter(address) == self._adapter_path
+        ):
+            self.managed_devices.pop(address, None)
+            device.cleanup()
+
     async def pair_device(self, address: str) -> dict:
         """Pair, trust, persist, and connect a Bluetooth audio device."""
         self._require_usable_adapter(pairing=True)
@@ -1271,11 +1326,19 @@ class BluetoothAudioManager:
         # Mark as connecting early so the Connected signal fired during pair()
         # doesn't race with connect_device() and double-fire HFP disconnect.
         self._connecting.add(address)
+        resume = None
         try:
+            # Discovery keeps the radio busy, so the speaker may miss our page.
+            resume = await self._stop_scan()
+            if resume is not None:
+                self.event_bus.emit("scan_finished", {})
+            await self.adapter.stop_rssi_refresh()
+
+            await self._drop_wrapper_on_other_adapter(address)
             device = await self._get_or_create_device(address)
 
             # Pair
-            await device.pair()
+            await self._pair_with_retry(device, address)
 
             # Trust (enables BlueZ-level auto-reconnect)
             await device.set_trusted(True)
@@ -1313,6 +1376,9 @@ class BluetoothAudioManager:
             self._connecting.discard(address)
             self.event_bus.emit("status", {"message": ""})
             raise
+        finally:
+            if resume:
+                self._fire_and_forget(self._resume_after_scan(resume))
 
     async def connect_device(
         self,
@@ -1543,9 +1609,27 @@ class BluetoothAudioManager:
         self._broadcast_status(f"Reconnecting to {address}...")
         return await self.connect_device(address)
 
-    async def forget_device(self, address: str) -> None:
-        """Unpair, remove from BlueZ, and delete from persistent store."""
+    async def forget_device(self, address: str, adapter: str | None = None) -> None:
+        """Unpair, remove from BlueZ, and delete from persistent store.
+
+        With *adapter* (an hciN name) only that adapter's pairing is removed.
+        If that is a leftover and the adapter in use has the speaker too, the
+        speaker keeps working and its settings are kept.
+        """
         self._broadcast_status(f"Forgetting {address}...")
+        only_adapter = f"/org/bluez/{adapter}" if adapter else None
+        if (
+            only_adapter
+            and only_adapter != self._adapter_path
+            and await self._find_device_adapter(address) == self._adapter_path
+        ):
+            await self._drop_wrapper_on_other_adapter(address)
+            await BluezAdapter.remove_device_any_adapter(self.bus, address, only_adapter)
+            logger.info("Removed the pairing of %s on %s", address, adapter)
+            self.event_bus.emit("status", {"message": ""})
+            await self._broadcast_all()
+            return
+
         # Clean up all per-address tracking state
         self._a2dp_attempts.pop(address, None)
         self._device_connect_time.pop(address, None)
@@ -1576,7 +1660,7 @@ class BluetoothAudioManager:
 
         # Remove from BlueZ (search all adapters — device may be on a
         # different adapter than the one this app is configured to use)
-        await BluezAdapter.remove_device_any_adapter(self.bus, address)
+        await BluezAdapter.remove_device_any_adapter(self.bus, address, only_adapter)
 
         # Stop idle handlers (keepalive, suspend timer, auto-disconnect)
         await self._stop_idle_handler(address)
@@ -1668,11 +1752,24 @@ class BluetoothAudioManager:
         # Get currently visible devices from BlueZ
         discovered = await self.adapter.get_audio_devices(cod_fallback=cod_fallback)
 
+        # Another adapter (HA's, say) can hold its own copy of a speaker.  An
+        # unpaired one is noise: pairing always uses the adapter in use.
+        in_use = self._adapter_path.rsplit("/", 1)[-1]
+        discovered = [
+            d for d in discovered
+            if d["adapter"] == in_use or d["paired"] or d["connected"]
+        ]
+        here = {d["address"] for d in discovered if d["adapter"] == in_use}
+
         # Merge with persistent store info
         stored_addresses = {d["address"] for d in self.store.devices}
         for device in discovered:
             addr = device["address"]
-            device["stored"] = addr in stored_addresses
+            device["other_adapter"] = device["adapter"] != in_use
+            # A second copy of a speaker that the adapter in use also has:
+            # settings and actions belong to that one.
+            device["leftover"] = device["other_adapter"] and addr in here
+            device["stored"] = addr in stored_addresses and not device["leftover"]
             if device["stored"]:
                 stored_entry = self.store.get_device(addr)
                 if stored_entry and stored_entry.get("name"):
@@ -1706,6 +1803,8 @@ class BluetoothAudioManager:
                         "bearers": [],
                         "has_transport": False,
                         "adapter": "",
+                        "other_adapter": False,
+                        "leftover": False,
                         "idle_mode": s.get("idle_mode", "default"),
                         "keep_alive_method": s["keep_alive_method"],
                         "keep_alive_active": addr in self._keepalives,
@@ -1726,7 +1825,7 @@ class BluetoothAudioManager:
             # only (not stored) — preserves signal warnings after scan ends.
             # Excludes stored-but-offline devices to avoid stale RSSI that
             # _rssi_cleanup() keeps indefinitely for managed_devices.
-            if addr in self._connected_rssi and (
+            if addr in self._connected_rssi and not device.get("leftover") and (
                 device["connected"]
                 or device.get("rssi") is not None
                 or not device.get("stored")
@@ -1755,6 +1854,14 @@ class BluetoothAudioManager:
         if not self.pulse:
             return []
         return await self.pulse.list_bt_sinks()
+
+    def is_adapter_in_use(self, address: str) -> bool:
+        """Whether *address* is the adapter we are running on without trouble."""
+        return (
+            self._adapter_problem is None
+            and self._adapter_address is not None
+            and self._adapter_address == address.upper()
+        )
 
     async def list_adapters(self) -> list[dict]:
         """List all Bluetooth adapters on the system.
@@ -1813,6 +1920,8 @@ class BluetoothAudioManager:
                 and self._adapter_problem is None
                 and self._adapter_address in (None, a["address"].upper())
             )
+            # Chosen by MAC, so it stays the choice whatever else is plugged in
+            a["locked"] = self.config.bt_adapter.upper() == a["address"].upper()
             a["ble_scanning"] = a["discovering"]
             a["ha_managed"] = a["address"].upper() in ha_bt_macs
         return adapters
@@ -2174,6 +2283,10 @@ class BluetoothAudioManager:
 
                 # Skip if user scan is active — discovery is already running
                 if self._scanning:
+                    continue
+
+                # Skip while pairing or connecting: discovery gets in the way
+                if self._connecting:
                     continue
 
                 # Skip while audio is flowing: the burst runs an interleaved

@@ -41,6 +41,7 @@ class RssiBurstGuardTest(unittest.IsolatedAsyncioTestCase):
         manager.RSSI_REFRESH_INTERVAL = 0
         manager.RSSI_REFRESH_DURATION = 0
         manager._scanning = False
+        manager._connecting = set()
         manager._running_sinks = set(event_running)
         manager._poll_running_sinks = set(poll_running)
         manager._device_connect_time = {"41:42:00:00:08:75": 1.0}
