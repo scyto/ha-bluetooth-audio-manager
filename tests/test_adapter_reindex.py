@@ -45,6 +45,10 @@ class AdapterLifecycleTest(unittest.IsolatedAsyncioTestCase):
         manager._adapter_address = address
         manager._adapter_lost = False
         manager._adapter_restart_task = None
+        manager._adapter_problem = None
+        manager._adapter_unpaired = False
+        manager.reconnect_service = MagicMock()
+        manager.event_bus = MagicMock()
         manager._broadcast_status = MagicMock()
         manager._restart_after_adapter_return = AsyncMock()
         return manager

@@ -9,8 +9,6 @@ import logging
 import random
 from typing import TYPE_CHECKING
 
-from dbus_next.errors import DBusError
-
 if TYPE_CHECKING:
     from .manager import BluetoothAudioManager
 
@@ -52,7 +50,11 @@ class ReconnectService:
         turning Auto Reconnect off stops attempts that are already in flight
         rather than only preventing new ones.
         """
-        return self._running and self._manager.config.auto_reconnect
+        return (
+            self._running
+            and self._manager.config.auto_reconnect
+            and not self._manager.adapter_unusable
+        )
 
     def handle_disconnect(self, address: str) -> None:
         """Called when a device disconnects. Schedules reconnection."""
@@ -173,7 +175,7 @@ class ReconnectService:
                 "Quick reconnect to %s failed (no sink) — falling back to backoff",
                 address,
             )
-        except (DBusError, asyncio.TimeoutError, OSError) as e:
+        except Exception as e:  # e.g. InterfaceNotFoundError is no DBusError; must not end the loop
             logger.info(
                 "Quick reconnect to %s failed: %s — falling back to backoff",
                 address, e,
@@ -215,7 +217,7 @@ class ReconnectService:
                     )
                     self._tasks.pop(address, None)
                     return
-            except (DBusError, asyncio.TimeoutError, OSError) as e:
+            except Exception as e:  # e.g. InterfaceNotFoundError is no DBusError; must not end the loop
                 logger.warning(
                     "Reconnect attempt %d for %s failed: %s",
                     attempt + 1, address, e,

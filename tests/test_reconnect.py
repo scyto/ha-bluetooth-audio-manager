@@ -31,6 +31,7 @@ def make_manager(*, auto_reconnect=True, stored=(ADDR,)):
     mgr.store.auto_connect_devices = [{"address": a} for a in stored]
     mgr.store.get_device.return_value = {"address": ADDR, "auto_connect": True}
     mgr.managed_devices = {}
+    mgr.adapter_unusable = False
     return mgr
 
 
@@ -232,6 +233,8 @@ class ExplicitConnectFailureTest(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def _manager(*, auto_reconnect, side_effect=OSError("offline")):
         manager = BluetoothAudioManager.__new__(BluetoothAudioManager)
+        manager._adapter_lost = False
+        manager._adapter_unpaired = False
         manager.config = MagicMock(auto_reconnect=auto_reconnect)
         manager.reconnect_service = MagicMock()
         manager._connecting = set()
@@ -294,6 +297,8 @@ class UserDisconnectFlagTest(unittest.TestCase):
 
     def _manager(self):
         manager = BluetoothAudioManager.__new__(BluetoothAudioManager)
+        manager._adapter_lost = False
+        manager._adapter_unpaired = False
         manager._suppress_reconnect = set()
         manager._suppress_reconnect_at = {}
         manager._connecting = set()

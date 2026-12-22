@@ -182,6 +182,33 @@ function hideWarningBanner() {
   if (existing) existing.remove();
 }
 
+// Stays until the server reports the adapter problem as resolved, so it has no
+// close button. Built separately so tests can render it without a DOM.
+function buildAdapterProblem(problem) {
+  return `
+    <i class="fas fa-times-circle"></i>
+    <div class="flex-grow-1">
+      <strong>${escapeHtml(problem.title)}</strong>
+      <div>${escapeHtml(problem.message)}</div>
+    </div>
+    <button type="button" class="btn btn-sm btn-danger" onclick="openAdaptersModal()">
+      <i class="fas fa-microchip me-1"></i>Bluetooth Adapters
+    </button>
+  `;
+}
+
+function setAdapterProblem(problem) {
+  $("#adapter-problem")?.remove();
+  const container = $("#alert-container");
+  if (!problem || !container) return;
+  const el = document.createElement("div");
+  el.id = "adapter-problem";
+  el.className = "alert alert-danger d-flex flex-wrap align-items-center gap-2 mb-3";
+  el.setAttribute("role", "alert");
+  el.innerHTML = buildAdapterProblem(problem);
+  container.prepend(el);
+}
+
 // ============================================
 // Section 5a: Scanning State
 // ============================================
@@ -1314,6 +1341,10 @@ function connectWebSocket() {
         break;
       case "toast":
         showToast(msg.message, msg.level || "info");
+        break;
+      case "adapter_problem":
+        // Sent on connect (null when all is well) and whenever it changes
+        setAdapterProblem(msg.problem);
         break;
       case "warning_banner":
         showWarningBanner(msg.message);

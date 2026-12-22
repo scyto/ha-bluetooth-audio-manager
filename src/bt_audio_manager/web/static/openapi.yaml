@@ -15,7 +15,7 @@ openapi: 3.0.3
 
 info:
   title: Bluetooth Audio Manager API
-  version: "1.0"
+  version: "1.1"
   description: |
     REST API for managing Bluetooth A2DP audio devices — discovery, pairing,
     connection lifecycle, per-device audio settings, and diagnostics.
@@ -819,8 +819,8 @@ paths:
         `text/event-stream`, which breaks streaming (supervisor#6470).
 
         On connect, the server replays current state before switching to live
-        events: `devices_changed`, `sinks_changed`, `scan_state`, then buffered
-        `mpris_command`, `avrcp_event`, and `log_entry` entries, then any
+        events: `devices_changed`, `sinks_changed`, `scan_state`,
+        `adapter_problem`, then buffered `mpris_command`, `avrcp_event`, and `log_entry` entries, then any
         pending `toast`.
 
         Every message is a JSON object with a `type` field:
@@ -830,6 +830,7 @@ paths:
         | `devices_changed` | `devices`: array of Device |
         | `sinks_changed` | `sinks`: array of Sink |
         | `scan_state` | `scanning`: boolean |
+        | `adapter_problem` | `problem`: null, or an object with `kind` (`missing` or `changed`), `expected` and `current` (MAC or null), `title`, `message` |
         | `settings_changed` | the RuntimeSettings fields |
         | `log_entry` | `ts`, `level`, `logger`, `message` |
         | `mpris_command` | `command`, `detail`, `ts`, `address` |

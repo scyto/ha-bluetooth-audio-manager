@@ -186,6 +186,7 @@ def create_api_routes(
                 await manager.clear_all_devices()
 
             manager.config.bt_adapter = adapter_name
+            manager.config.last_adapter = ""  # the user chose; nothing to compare with
             manager.config.save_settings()
 
             logger.info(
@@ -808,6 +809,11 @@ def create_api_routes(
             await ws.send_json({
                 "type": "scan_state",
                 "scanning": manager.is_scanning,
+            })
+
+            await ws.send_json({
+                "type": "adapter_problem",
+                "problem": manager.adapter_problem,
             })
 
             # Replay recent MPRIS/AVRCP events
