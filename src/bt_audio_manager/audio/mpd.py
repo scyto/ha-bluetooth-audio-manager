@@ -110,6 +110,11 @@ class MPDManager:
         )
 
     @property
+    def pid(self) -> int | None:
+        """PID of the running daemon (None when not running)."""
+        return self._process.pid if self.is_running else None
+
+    @property
     def port(self) -> int:
         return self._port
 
@@ -329,6 +334,46 @@ class MPDManager:
             logger.warning("MPD command %s failed (port %d): %s", command, self._port, e)
             if self._is_connection_error(e):
                 self._disconnect_client()
+
+    async def restart_playback(self) -> bool:
+        """Stop and start playback, re-opening the stream and the audio output.
+
+        Used after a Bluetooth discovery scan, which can stall the A2DP link
+        long enough that MPD's output never recovers on its own (#319).
+
+        Only acts while MPD is playing *now*, so a stream the user paused or
+        stopped in the meantime stays that way.  Media with a known length
+        continues where it was; live streams have no position to return to.
+        """
+        await self._ensure_connected()
+        if not self._client:
+            return False
+        try:
+            status = await self._client.status()
+            if status.get("state") != "play":
+                return False
+            song = status.get("song")
+            seekable = song is not None and float(status.get("duration") or 0) > 0
+            # No pause between stop and play: a stop or track change by the
+            # user in that gap would be overridden, and MPD cannot tell their
+            # stop from ours.  stop alone already closes the output.
+            await self._client.stop()
+            if seekable:
+                try:
+                    # seek also starts playback from the stopped state
+                    await self._client.seek(song, status.get("elapsed", "0"))
+                    return True
+                except Exception as e:
+                    if self._is_connection_error(e):
+                        raise
+                    logger.debug("MPD seek after restart failed (port %d): %s", self._port, e)
+            await self._client.play()
+            return True
+        except Exception as e:
+            logger.warning("MPD restart failed (port %d): %s", self._port, e)
+            if self._is_connection_error(e):
+                self._disconnect_client()
+            return False
 
     async def set_volume(self, vol_pct: int) -> None:
         """Set MPD volume (0-100)."""

@@ -73,7 +73,8 @@ Discovered devices appear incrementally as the scan progresses.
   - **Red** — weak or very weak signal, actively updated (audio may stutter)
   - **Grey** — last known signal from discovery time. The device is BR/EDR-only
     (Classic Bluetooth) and cannot be measured while connected. Dual-mode
-    devices (BLE + BR/EDR) refresh automatically every 60 seconds.
+    devices (BLE + BR/EDR) refresh automatically every 60 seconds while
+    no Bluetooth audio is playing (a refresh would interrupt playback).
 - **Audio sink info** (connected devices) — sample rate, channels, codec,
   volume percentage, and streaming state (Streaming / Idle / Suspended)
 - **Feature badges** — enabled per-device features: Power Save, Stay Awake,
