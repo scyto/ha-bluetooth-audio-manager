@@ -43,7 +43,7 @@ global.window = {};
 const src = fs.readFileSync(APP_JS, "utf8");
 for (const name of ["escapeHtml", "escapeAttr", "safeJsString",
                     "buildFeatureBadges", "buildDeviceCard",
-                    "buildAdapterProblem"]) {
+                    "buildAdapterProblem", "notPairingMessage"]) {
   const m = src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n\\}`));
   if (!m) {
     console.error(`could not extract ${name}() from app.js — did it get renamed?`);
@@ -139,6 +139,33 @@ const problemHtml = buildAdapterProblem({
 });
 check(!/<(img|script)/i.test(problemHtml), "adapter error escapes its text");
 check(problemHtml.includes("openAdaptersModal()"), "adapter error links to Bluetooth Adapters");
+
+// -- Which actions a card offers ----------------------------------------------
+
+const speaker = { name: "Jabra", address: "AA:BB:CC:DD:EE:FF", adapter: "hci0", uuids: [] };
+const leftover = buildDeviceCard({ ...speaker, adapter: "hci1", paired: true,
+                                   stored: false, other_adapter: true, leftover: true });
+check(leftover.includes("Paired on hci1, not the adapter in use"), "leftover card names its adapter");
+check(leftover.includes("forgetDevice('AA:BB:CC:DD:EE:FF', 'hci1')"), "leftover card forgets only its adapter");
+check(!/connectDevice|openDeviceSettings|pairDevice|forceReconnect/.test(leftover),
+      "leftover card offers nothing that would act on the working pairing");
+
+const other = buildDeviceCard({ ...speaker, adapter: "hci1", paired: true, stored: true,
+                                other_adapter: true, leftover: false });
+check(other.includes("connectDevice("), "speaker paired only on another adapter can still connect");
+
+const unpaired = buildDeviceCard({ ...speaker, paired: false, stored: true });
+check(unpaired.includes("pairDevice(") && !unpaired.includes("connectDevice("),
+      "stored speaker that is not paired here offers Pair, not Connect");
+check(!unpaired.includes("dismissDevice("), "stored speaker cannot be dismissed without confirmation");
+check(buildDeviceCard({ ...speaker }).includes("dismissDevice('AA:BB:CC:DD:EE:FF', 'hci0')"),
+      "dismiss is limited to the card's adapter");
+check(buildDeviceCard({ ...speaker, adapter: "", paired: true, stored: true })
+      .includes("forgetDevice('AA:BB:CC:DD:EE:FF', '')"), "offline speaker is forgotten everywhere");
+
+check(notPairingMessage([]) === "", "no hint when nothing was heard");
+check(notPairingMessage(["Bose"]).startsWith("Bose is nearby"), "hint names one speaker");
+check(notPairingMessage(["A", "B"]).startsWith("A, B are nearby"), "hint names several speakers");
 
 console.log(failures ? `\n${failures} failing` : "\nall escaping checks passed");
 process.exit(failures ? 1 : 0);

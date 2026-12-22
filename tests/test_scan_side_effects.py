@@ -71,6 +71,7 @@ class ScanResumeTest(unittest.IsolatedAsyncioTestCase):
         manager.adapter.stop_discovery = AsyncMock()
         manager._cancel_scan_debounce = MagicMock()
         manager._broadcast_devices = AsyncMock()
+        manager.adapter.speakers_not_pairing = {}
         manager.event_bus = MagicMock()
         manager._scanning = True
         manager._resume_after_scan = AsyncMock()
@@ -104,6 +105,7 @@ class RssiBurstTest(unittest.IsolatedAsyncioTestCase):
         manager.RSSI_REFRESH_INTERVAL = 0
         manager.RSSI_REFRESH_DURATION = 0
         manager._scanning = False
+        manager._connecting = set()
         manager._running_sinks = set(running_sinks)
         manager._poll_running_sinks = set()
         manager._device_connect_time = {A: 1.0}

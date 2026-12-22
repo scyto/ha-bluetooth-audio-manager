@@ -483,7 +483,7 @@ Events emitted:
 |-------|---------|---------|
 | `devices_changed` | Full device list | Any device state change |
 | `scan_started` | Duration | Discovery begins |
-| `scan_finished` | (empty or error) | Discovery ends |
+| `scan_finished` | `not_pairing` (names of speakers in range but not in pairing mode), error, or empty when pairing stopped the scan | Discovery ends |
 | `avrcp_event` | Address, property, value | Speaker button/volume |
 | `mpris_event` | Address, event type | Play/pause/stop commands |
 | `status` | Message string | Progress updates |

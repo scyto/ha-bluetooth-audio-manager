@@ -57,7 +57,11 @@ A responsive grid of device cards plus the **Add Device** tile.
 
 **Add Device tile** — click to start a Bluetooth discovery scan. While
 scanning, the tile shows a spinner and countdown (e.g. "Scanning... 15s").
-Discovered devices appear incrementally as the scan progresses.
+Discovered devices appear incrementally as the scan progresses. Pressing
+**Pair** ends the scan.
+
+Scanning interrupts Bluetooth playback, so the add-on asks first if audio is
+playing.
 
 **Device cards** show:
 
@@ -83,6 +87,10 @@ Discovered devices appear incrementally as the scan progresses.
   *Dismiss*
 - **Device menu** (**⋮**) — for paired/stored devices, contains:
   **Settings**, **Force Reconnect** (if connected), and **Forget Device**
+
+A speaker that is also paired with another adapter gets a second card reading
+"Paired on hci1, not the adapter in use". **Forget** on that card removes only
+that pairing; the speaker keeps working on the adapter in use.
 
 ### Events view
 
@@ -222,6 +230,10 @@ dialog warns that all current device pairings will be cleared. The add-on
 restarts with the new adapter. The adapter selection is stored by MAC address
 so it survives reboots.
 
+**Always use this:** if you never selected an adapter, the add-on picks one at
+each start, and adding another adapter can change its choice. Click **Always use
+this** on the adapter in use to lock it in. Your pairings are kept.
+
 **If the adapter is unplugged or replaced:** a red error stays on the main page
 until it is resolved, and automatic reconnection to your speakers pauses. Plug
 the original adapter back in and the add-on restarts by itself, or use the
@@ -288,7 +300,9 @@ Full guide with automation examples and troubleshooting:
 recognized by HAOS. Check Settings > System > Hardware.
 
 **Device not appearing in scan**: Make sure the speaker is in pairing mode.
-Some devices exit pairing mode after 30–60 seconds.
+Some devices exit pairing mode after 30–60 seconds. When a scan ends, the add-on
+names some speakers that are in range but not in pairing mode. Not every
+speaker can be recognised this way.
 
 **Connected but no audio**: Check Settings > System > Audio to verify the
 Bluetooth sink is listed. Try setting it as the default output.

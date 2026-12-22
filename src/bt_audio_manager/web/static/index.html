@@ -188,7 +188,7 @@
             Leave the adapter unconfigured in HA &mdash; this app will manage it directly.
           </div>
           <p class="text-muted">
-            Only one adapter can be active at a time. Select which Bluetooth adapter to use. Changing the adapter requires an app restart. All exsting devices will be unpaired and need to be re-paired with the new adapter.
+            Only one adapter can be active at a time. Select which Bluetooth adapter to use. Changing the adapter requires an app restart. All existing devices will be unpaired and need to be re-paired with the new adapter.
           </p>
           <div id="adapters-container">
             <div class="text-center py-4">
@@ -201,6 +201,29 @@
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== SCAN DURING PLAYBACK WARNING ========== -->
+  <div class="modal fade" id="scanWarningModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header bg-warning-subtle">
+          <h5 class="modal-title">
+            <i class="fas fa-exclamation-triangle text-warning me-2"></i>Audio Is Playing
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          Scanning uses the same Bluetooth adapter as your speakers, so playback is
+          likely to drop out until the scan ends. For the best chance of finding a new speaker,
+          pause the audio first.
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="button" class="btn btn-warning" id="btn-confirm-scan">Scan Anyway</button>
         </div>
       </div>
     </div>
