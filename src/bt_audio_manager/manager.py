@@ -17,7 +17,7 @@ from dbus_next.errors import DBusError, InterfaceNotFoundError
 
 from .audio.keepalive import KeepAliveService
 from .audio.mpd import MPDManager
-from .audio.pulse import PulseAudioManager
+from .audio.pulse import PulseAudioManager, run_pactl
 from .bluez.adapter import BluezAdapter
 from .bluez.agent import PairingAgent
 from .bluez.constants import cod_major_label
@@ -75,6 +75,8 @@ class BluetoothAudioManager:
     """Central orchestrator for the Bluetooth Audio Manager app."""
 
     SINK_POLL_INTERVAL = 5  # seconds between sink state polls
+    SINK_POLL_TIMEOUT = 15  # seconds one poll may take (it can include a pactl run)
+    PULSE_RETURN_SETTLE = 5  # seconds a returned PulseAudio gets to load its Bluetooth modules
     SCAN_RESUME_STAGGER = 2  # seconds between stream restarts after a scan
     USER_DISCONNECT_WINDOW = 30  # seconds a user-initiated disconnect flag stays valid
     ADAPTER_RETURN_SETTLE = 5  # seconds to let a re-added adapter power up before restarting
@@ -117,6 +119,7 @@ class BluetoothAudioManager:
         # Sinks the 5 s poll last saw in state "running" — a second, independent
         # source for "is audio flowing" next to the PA event callbacks.
         self._poll_running_sinks: set[str] = set()
+        self._pulse_down: bool = False  # PulseAudio lost, or not there yet at startup
         self._last_signaled_volume: dict[str, int] = {}  # addr → raw 0-127
         self._last_pa_volume: dict[str, int] = {}  # addr → last PA vol% synced to MPD
         self._device_connect_time: dict[str, float] = {}  # addr → time.time()
@@ -838,18 +841,11 @@ class BluetoothAudioManager:
             await self._register_null_hfp_handler()
 
         # 5. Initialize PulseAudio manager
-        self.pulse = PulseAudioManager()
         try:
-            await self.pulse.connect()
-            self.pulse.on_volume_change(self._on_pa_volume_change)
-            self.pulse.on_sink_state_change(self._on_pa_sink_running)
-            self.pulse.on_sink_idle(self._on_pa_sink_idle)
-            self.pulse.set_stream_owner_resolver(self._mpd_stream_owner)
-            self.pulse.on_stream_moved_back(self._on_mpd_stream_moved_back)
-            await self.pulse.start_event_monitor()
+            await self._connect_pulse()
         except Exception as e:
-            logger.warning("PulseAudio connection failed (will retry): %s", e)
-            self.pulse = None
+            logger.warning("PulseAudio connection failed (will retry): %r", e)
+            self._pulse_down = True  # the sink poll retries
 
         # 6. Register BluezDevice objects for all stored devices so UI
         #    actions (disconnect, forget) work immediately, even if the
@@ -1938,7 +1934,7 @@ class BluetoothAudioManager:
 
     async def get_audio_sinks(self) -> list[dict]:
         """List Bluetooth PulseAudio sinks."""
-        if not self.pulse:
+        if not self.pulse or not self.pulse.connected:
             return []
         return await self.pulse.list_bt_sinks()
 
@@ -2233,9 +2229,9 @@ class BluetoothAudioManager:
         while True:
             try:
                 await asyncio.sleep(self.SINK_POLL_INTERVAL)
-                if not self.pulse:
+                if not await self._pulse_ready():
                     continue
-                sinks = await self.pulse.list_bt_sinks()
+                sinks = await self._poll_bt_sinks()
                 self._poll_running_sinks = {
                     s["name"] for s in sinks if s.get("state") == "running"
                 }
@@ -2261,6 +2257,74 @@ class BluetoothAudioManager:
                 return
             except Exception as e:
                 logger.debug("Sink poll error: %s", e)
+
+    async def _connect_pulse(self) -> None:
+        """Create the PulseAudio client; self.pulse is only set if it connects."""
+        pulse = PulseAudioManager()
+        await pulse.connect()
+        pulse.on_volume_change(self._on_pa_volume_change)
+        pulse.on_sink_state_change(self._on_pa_sink_running)
+        pulse.on_sink_idle(self._on_pa_sink_idle)
+        pulse.set_stream_owner_resolver(self._mpd_stream_owner)
+        pulse.on_stream_moved_back(self._on_mpd_stream_moved_back)
+        await pulse.start_event_monitor()
+        self.pulse = pulse
+
+    async def _pulse_ready(self) -> bool:
+        """Whether PulseAudio is usable; tries to (re)connect if not.
+
+        PulseAudio runs in a container of its own (HAOS's audio plugin),
+        which can restart, or still be starting when this app starts.
+        """
+        if self.pulse and self.pulse.connected:
+            return True
+        if not self._pulse_down:
+            self._pulse_down = True
+            logger.warning("Lost the connection to PulseAudio, reconnecting")
+            # Its sinks are gone, so nothing will report that they stopped
+            self._running_sinks.clear()
+            self._poll_running_sinks = set()
+            self._last_sink_snapshot = "[]"
+            self.event_bus.emit("sinks_changed", {"sinks": []})
+        try:
+            if self.pulse:
+                await self.pulse.reconnect(retries=1)
+            else:
+                await self._connect_pulse()
+        except Exception as e:
+            logger.debug("PulseAudio still not reachable: %r", e)
+            return False
+        self._pulse_down = False
+        logger.info("PulseAudio is available, setting up connected speakers")
+        self._fire_and_forget(self._restore_audio())
+        return True
+
+    async def _poll_bt_sinks(self) -> list[dict]:
+        """list_bt_sinks(), giving up on a PulseAudio that does not answer."""
+        task = asyncio.ensure_future(self.pulse.list_bt_sinks())
+        try:
+            done, _ = await asyncio.wait({task}, timeout=self.SINK_POLL_TIMEOUT)
+            if not done:
+                logger.warning("PulseAudio does not answer")
+                self.pulse.drop_connection()  # ends the call; see there
+            return await task
+        finally:
+            task.cancel()  # only does something when we are cancelled ourselves
+
+    async def _restore_audio(self) -> None:
+        """Set up speakers that are connected although PulseAudio was away.
+
+        They send no new "connected" signal, so nothing else would do it.
+        """
+        await asyncio.sleep(self.PULSE_RETURN_SETTLE)
+        for address, device in list(self.managed_devices.items()):
+            try:
+                if not self.store.get_device(address) or not await device.is_connected():
+                    continue
+            except Exception as e:
+                logger.debug("Audio restore: is_connected(%s) failed: %s", address, e)
+                continue
+            await self._on_device_connected_async(address)
 
     async def _self_heal_mpd(self, sinks: list[dict]) -> None:
         """Start MPD for connected devices whose sink exists but MPD does not run.
@@ -2996,12 +3060,7 @@ class BluetoothAudioManager:
         """
         # --- Attempt 1: pactl unload + load ---
         try:
-            proc = await asyncio.create_subprocess_exec(
-                "pactl", "list", "modules", "short",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, _ = await proc.communicate()
+            _, stdout, _ = await run_pactl("list", "modules", "short")
             module_index = None
             for line in stdout.decode().splitlines():
                 if "module-bluez5-discover" in line:
@@ -3009,22 +3068,14 @@ class BluetoothAudioManager:
                     break
 
             if module_index:
-                proc = await asyncio.create_subprocess_exec(
-                    "pactl", "unload-module", module_index,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                await proc.communicate()
+                await run_pactl("unload-module", module_index)
                 logger.info("Unloaded module-bluez5-discover (index %s)", module_index)
                 await asyncio.sleep(2)
 
-                proc = await asyncio.create_subprocess_exec(
-                    "pactl", "load-module", "module-bluez5-discover",
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
+                returncode, _, stderr = await run_pactl(
+                    "load-module", "module-bluez5-discover"
                 )
-                _, stderr = await proc.communicate()
-                if proc.returncode == 0:
+                if returncode == 0:
                     logger.info("Reloaded module-bluez5-discover — PA HFP/HSP handler restored")
                     await asyncio.sleep(2)
                     return
@@ -3069,6 +3120,8 @@ class BluetoothAudioManager:
                             logger.info("Audio service restart requested via Supervisor")
                             # Wait for PA to come back, then reconnect our client
                             await asyncio.sleep(5)
+                            if not self.pulse:
+                                return  # the sink poll connects it
                             try:
                                 await self.pulse.reconnect(retries=10, delay=2.0)
                                 logger.info("PA client reconnected after audio restart")

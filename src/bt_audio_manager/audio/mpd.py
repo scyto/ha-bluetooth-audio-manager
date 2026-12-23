@@ -230,23 +230,29 @@ class MPDManager:
         await asyncio.sleep(0.5)
         if self._process.returncode is not None:
             stderr = await self._process.stderr.read()
-            raise RuntimeError(f"MPD failed to start: {stderr.decode().strip()}")
+            raise RuntimeError(f"MPD failed to start: {stderr.decode(errors='replace').strip()}")
         logger.info("MPD daemon started (pid=%d, port=%d)", self._process.pid, self._port)
         # Stream MPD's stderr to our logger so errors are visible
         self._stderr_task = asyncio.create_task(self._stream_stderr())
 
     async def _stream_stderr(self) -> None:
-        """Read MPD stderr line by line and forward to our logger."""
-        try:
-            while self._process and self._process.stderr:
-                line = await self._process.stderr.readline()
-                if not line:
-                    break
-                text = line.decode().rstrip()
-                if text:
-                    logger.info("[mpd:%d] %s", self._port, text)
-        except Exception:
-            pass
+        """Read MPD stderr line by line and forward to our logger.
+
+        Must not stop while MPD runs: once nobody empties the pipe it fills
+        up, and MPD hangs on its next log line.
+        """
+        stderr = self._process.stderr
+        while True:
+            try:
+                line = await stderr.readline()
+            except ValueError:
+                continue  # line over the size limit; asyncio has dropped it
+            if not line:
+                break
+            # Stream titles and URLs are logged as received, not always UTF-8
+            text = line.decode(errors="replace").rstrip()
+            if text:
+                logger.info("[mpd:%d] %s", self._port, text)
 
     # -- Client connection --
 
