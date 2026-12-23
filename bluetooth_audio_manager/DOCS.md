@@ -169,6 +169,11 @@ Controls what happens when audio playback stops on a connected device.
 | **Stay Awake** | Streams inaudible audio to prevent the speaker from auto-shutting down. Two methods: **Infrasound** (2 Hz sine wave — recommended; fools silence detection) or **Silence** (PCM zeros — lower CPU, but some speakers still detect this as silence). |
 | **Auto-Disconnect** | Fully disconnects the Bluetooth device after a configurable idle timeout: *5*, *15*, *30*, or *60 minutes*. The device will reconnect automatically if Auto Reconnect is enabled. |
 
+With **Power Save**, the sound can crackle or be of lower quality for a few
+seconds when playback wakes a suspended speaker, while the Bluetooth link gets
+back up to speed. If this bothers you, use **Default** or **Stay Awake**, which
+keep the link open.
+
 ### MPD Media Player
 
 Each connected speaker can optionally run its own MPD (Music Player Daemon)
