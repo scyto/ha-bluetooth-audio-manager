@@ -335,6 +335,13 @@
           <h6 id="device-settings-name" class="fw-semibold mb-1"></h6>
           <p id="device-settings-address" class="font-monospace small text-muted mb-3"></p>
 
+          <!-- Friendly name -->
+          <div class="mb-3">
+            <label for="setting-friendly-name" class="form-label"><strong>Name</strong></label>
+            <input type="text" class="form-control" id="setting-friendly-name" maxlength="64" autocomplete="off">
+            <div class="form-text">Shown in this app instead of the Bluetooth name. Leave empty to use the Bluetooth name.</div>
+          </div>
+
           <!-- Audio Profile -->
           <div class="mb-3">
             <label for="setting-audio-profile" class="form-label"><strong>Audio Profile</strong></label>
@@ -393,6 +400,26 @@
                 <option value="30">30 minutes</option>
                 <option value="60">1 hour</option>
               </select>
+            </div>
+          </div>
+
+          <hr class="my-3">
+
+          <!-- Volume lock -->
+          <div class="mb-3">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="setting-volume-lock" onchange="toggleVolumeLock()">
+              <label class="form-check-label" for="setting-volume-lock"><strong>Volume Lock</strong></label>
+            </div>
+            <div class="form-text">
+              Keep the speaker at a set volume. Players can still play more quietly.
+            </div>
+          </div>
+          <div id="volume-lock-options" style="display:none;">
+            <div class="mb-3">
+              <label for="setting-volume-lock-level" class="form-label">Speaker volume (%)</label>
+              <input type="number" class="form-control" id="setting-volume-lock-level" min="1" max="100" step="1">
+              <div class="form-text">Replaces MPD's Hardware Volume while the lock is on.</div>
             </div>
           </div>
 

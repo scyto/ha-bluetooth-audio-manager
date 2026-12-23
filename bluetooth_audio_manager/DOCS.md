@@ -158,6 +158,18 @@ Open a device's menu (**⋮**) and select **Settings** to configure per-device
 options. Settings are stored in `/config/paired_devices.json` (addon_config) and
 persist across restarts, HA backups, and add-on reinstalls.
 
+### Name
+
+Your own name for the speaker, for example *Kitchen*. The app shows it instead
+of the Bluetooth name, which stays visible on the card in smaller text. This
+helps when you have several identical speakers. Leave it empty to use the
+Bluetooth name.
+
+The name stays if you forget the speaker and pair it again, or switch to another
+adapter. It is also used as the name of the MPD output, from the next time MPD
+starts. Entities in Home
+Assistant keep their names.
+
 ### When Idle
 
 Controls what happens when audio playback stops on a connected device.
@@ -173,6 +185,20 @@ With **Power Save**, the sound can crackle or be of lower quality for a few
 seconds when playback wakes a suspended speaker, while the Bluetooth link gets
 back up to speed. If this bothers you, use **Default** or **Stay Awake**, which
 keep the link open.
+
+### Volume Lock
+
+Keeps the speaker at the volume you choose. If something changes it, such as the
+speaker's buttons, a player or an automation, the app sets it back, usually
+within a second. While it's on:
+
+- Players can still play more quietly than the lock with their own volume, for
+  example MPD's in Home Assistant. They can't go above it.
+- The speaker's buttons no longer change MPD's volume.
+- MPD's **Hardware Volume** isn't used.
+
+Some speakers only have a few volume steps. The app then accepts the step
+closest to your setting.
 
 ### MPD Media Player
 
