@@ -122,7 +122,7 @@ class BluetoothAudioManager:
         self._pulse_down: bool = False  # PulseAudio lost, or not there yet at startup
         self._last_signaled_volume: dict[str, int] = {}  # addr → raw 0-127
         self._last_pa_volume: dict[str, int] = {}  # addr → last PA vol% synced to MPD
-        self._volume_lock_busy: set[str] = set()  # addresses being set to their level
+        self._volume_lock_busy: dict[str, int | None] = {}  # addr being set → last vol% reported meanwhile
         self._volume_lock_set_at: dict[str, float] = {}  # addr → monotonic time of that
         self._volume_lock_reply: dict[str, tuple[int, float]] = {}  # addr → (vol% it became, set_at)
         self._volume_lock_step: dict[str, int] = {}  # addr → nearest vol% the speaker has
@@ -3535,10 +3535,12 @@ class BluetoothAudioManager:
         """
         address = self._addr_from_sink_name(sink_name)
         level = self._volume_lock(address)
+        if address in self._volume_lock_busy:
+            self._volume_lock_busy[address] = volume  # looked at after the write
+            return
         if (
             level is None
             or volume in (level, self._volume_lock_step.get(address))
-            or address in self._volume_lock_busy
             or not self.pulse
         ):
             return
@@ -3553,13 +3555,15 @@ class BluetoothAudioManager:
                     self._volume_lock_step[address] = volume
                 self._volume_lock_reply[address] = (volume, set_at)
             return  # the sink poll looks again
-        self._volume_lock_busy.add(address)
+        self._volume_lock_busy[address] = None
         try:
             logger.info("Volume lock for %s: %d%% → %d%%", address, volume, level)
             await self.pulse.set_sink_volume(sink_name, level)
         finally:
             self._volume_lock_set_at[address] = time.monotonic()
-            self._volume_lock_busy.discard(address)
+            reported = self._volume_lock_busy.pop(address)
+        if reported is not None:
+            await self._hold_volume(sink_name, reported)
 
     async def _apply_volume_lock(self, address: str) -> None:
         """Bring a speaker to its (new) lock level now, if it has one."""

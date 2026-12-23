@@ -59,6 +59,16 @@ class HoldTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.report(43), 0)  # accepted
         self.assertEqual(await self.report(49), 1)
 
+    async def test_coarse_answer_during_the_write_is_not_lost(self):
+        async def answer_at_once(sink, level):
+            for volume in (level, 43):
+                await self.m._hold_volume(sink, volume)
+            return True
+        self.m.pulse.set_sink_volume.side_effect = answer_at_once
+        self.assertEqual(await self.report(80), 1)
+        self.assertEqual(await self.report(43), 1)  # sink poll: tried once more
+        self.assertEqual(await self.report(43), 0)  # accepted
+
     async def test_far_off_answer_is_never_accepted(self):
         await self.report(80)
         for _ in range(3):
