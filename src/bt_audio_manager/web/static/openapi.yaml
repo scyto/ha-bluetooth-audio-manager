@@ -850,7 +850,7 @@ paths:
         | `devices_changed` | `devices`: array of Device |
         | `sinks_changed` | `sinks`: array of Sink |
         | `scan_state` | `scanning`: boolean |
-        | `adapter_problem` | `problem`: null, or an object with `kind` (`missing`, `changed`, or `fallback`: the selected adapter is absent but speakers work on another one), `expected` and `current` (MAC or null), `title`, `message` |
+        | `adapter_problem` | `problem`: null, or an object with `kind` (`none` or `off`: no usable adapter at startup; `missing`, `changed`, or `fallback`: the selected adapter is absent but speakers work on another one), `expected` and `current` (MAC or null), `title`, `message` |
         | `settings_changed` | the RuntimeSettings fields |
         | `log_entry` | `ts`, `level`, `logger`, `message` |
         | `mpris_command` | `command`, `detail`, `ts`, `address` |

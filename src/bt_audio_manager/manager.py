@@ -13,7 +13,7 @@ import time
 
 from dbus_next.aio import MessageBus
 from dbus_next import BusType, Message, MessageType
-from dbus_next.errors import DBusError
+from dbus_next.errors import DBusError, InterfaceNotFoundError
 
 from .audio.keepalive import KeepAliveService
 from .audio.mpd import MPDManager
@@ -78,6 +78,7 @@ class BluetoothAudioManager:
     SCAN_RESUME_STAGGER = 2  # seconds between stream restarts after a scan
     USER_DISCONNECT_WINDOW = 30  # seconds a user-initiated disconnect flag stays valid
     ADAPTER_RETURN_SETTLE = 5  # seconds to let a re-added adapter power up before restarting
+    ADAPTER_WAIT_INTERVAL = 5  # seconds between looks for a usable adapter
     MPD_SELF_HEAL_GRACE = 10  # seconds MPD must be missing before self-heal steps in
     MPD_SELF_HEAL_COOLDOWN = 30  # min seconds between MPD self-heal attempts per device
     RSSI_REFRESH_INTERVAL = 60  # seconds between silent discovery bursts
@@ -137,6 +138,7 @@ class BluetoothAudioManager:
         self._adapter_problem: dict | None = None
         self._adapter_unpaired: bool = False  # no stored speaker is paired with this adapter
         self._adapter_restart_task: asyncio.Task | None = None
+        self._adapter_wait_task: asyncio.Task | None = None  # no usable adapter at startup
         # Set when the app must restart itself and the Supervisor API is unavailable;
         # __main__ then shuts down cleanly and exits so s6 restarts the service.
         self.restart_requested: asyncio.Event = asyncio.Event()
@@ -329,6 +331,19 @@ class BluetoothAudioManager:
             self._adapter_problem = None
         else:
             title, message = {
+                "none": (
+                    "No Bluetooth adapter found",
+                    "Home Assistant cannot see a Bluetooth adapter. Plug one in. If Home "
+                    "Assistant runs in a virtual machine, check that the adapter is passed "
+                    "through to it. The app restarts by itself when an adapter is found.",
+                ),
+                "off": (
+                    "Bluetooth adapter is off",
+                    f"The adapter ({current or 'unknown'}) is there but not powered on, and "
+                    "this app does not switch adapters on. Unplug it and plug it back in, or "
+                    "restart the Home Assistant host. The app restarts by itself when the "
+                    "adapter is on.",
+                ),
                 "missing": (
                     "Bluetooth adapter disconnected",
                     f"The adapter this app uses ({expected or 'unknown'}) is no longer "
@@ -365,10 +380,10 @@ class BluetoothAudioManager:
         once the adapter we are bound to has gone.
         """
         if self._adapter_lost or (self._adapter_unpaired and not pairing):
-            raise RuntimeError(
+            raise RuntimeError((self._adapter_problem or {}).get("message") or (
                 "The Bluetooth adapter has changed or is missing. Go to Settings > "
                 "Bluetooth Adapters and select the adapter to use."
-            )
+            ))
 
     async def _stored_device_paired_here(self) -> bool:
         """Whether any stored speaker is paired with the adapter in use."""
@@ -442,6 +457,52 @@ class BluetoothAudioManager:
         else:
             self._remember_adapter(self._adapter_address)
             self._set_adapter_problem(None)
+
+    async def _list_adapters_or_none(self) -> list[dict]:
+        """All adapters, or an empty list if BlueZ is not running or not ready."""
+        try:
+            return await BluezAdapter.list_all(self.bus)
+        except (DBusError, InterfaceNotFoundError) as e:
+            # Asked again every few seconds: only the first failure is news
+            level = logging.DEBUG if self._adapter_problem else logging.WARNING
+            logger.log(level, "Could not ask BlueZ for adapters: %s", e)
+            return []
+
+    def _adapter_to_start_on(self, adapters: list[dict]) -> dict | None:
+        """The adapter startup would use, or None if there is none.
+
+        Mirrors _resolve_adapter_path(): the selected one if present, else a
+        powered one, else any.
+        """
+        wanted = self.config.bt_adapter.upper()
+        for a in adapters:
+            if wanted in (a["address"].upper(), a["name"].upper()):
+                return a
+        return next((a for a in adapters if a["powered"]), adapters[0] if adapters else None)
+
+    async def _adapter_ready_at_startup(self) -> bool:
+        """Report a missing or powered-off adapter; True if there is none to report."""
+        adapter = self._adapter_to_start_on(await self._list_adapters_or_none())
+        if adapter and adapter["powered"]:
+            return True
+        kind = "off" if adapter else "none"
+        if (self._adapter_problem or {}).get("kind") != kind:
+            self._set_adapter_problem(kind, current=adapter and adapter["address"])
+        return False
+
+    async def _wait_for_adapter(self) -> None:
+        """Restart the app once an adapter it can start on shows up."""
+        while True:
+            await asyncio.sleep(self.ADAPTER_WAIT_INTERVAL)
+            try:
+                if not await self._adapter_ready_at_startup():
+                    continue
+            except Exception as e:
+                logger.warning("Looking for a Bluetooth adapter failed: %s", e)
+                continue
+            logger.info("A Bluetooth adapter is available")
+            await self._restart_after_adapter_return()
+            return
 
     async def _resolve_adapter_path(self) -> str:
         """Resolve the configured bt_adapter to a BlueZ D-Bus path.
@@ -723,6 +784,17 @@ class BluetoothAudioManager:
                 )
             )
 
+        # Without an adapter there is nothing to run on.  Exiting would only
+        # make the app restart in a loop and take the web UI, and with it the
+        # explanation, down (#323).  The store is loaded so that no API call
+        # can overwrite it with an empty one.
+        if not await self._adapter_ready_at_startup():
+            self._adapter_lost = True  # scan, pair and connect explain themselves
+            self.store = PersistenceStore()
+            await self.store.load()
+            self._adapter_wait_task = asyncio.create_task(self._wait_for_adapter())
+            return
+
         # 2. Resolve configured adapter (MAC or legacy HCI) → D-Bus path
         self._adapter_path = await self._resolve_adapter_path()
         logger.info("Using Bluetooth adapter: %s", self._adapter_path)
@@ -990,8 +1062,8 @@ class BluetoothAudioManager:
         """Graceful teardown in reverse order."""
         logger.info("Shutting down Bluetooth Audio Manager...")
 
-        # Stop sink and RSSI polling
-        for task in (self._sink_poll_task, self._rssi_poll_task):
+        # Stop sink and RSSI polling, and waiting for an adapter
+        for task in (self._sink_poll_task, self._rssi_poll_task, self._adapter_wait_task):
             if task and not task.done():
                 task.cancel()
                 try:

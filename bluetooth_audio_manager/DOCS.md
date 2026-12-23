@@ -300,8 +300,14 @@ Full guide with automation examples and troubleshooting:
 
 ## Troubleshooting
 
-**"Bluetooth adapter is not powered"**: Ensure your Bluetooth hardware is
-recognized by HAOS. Check Settings > System > Hardware.
+**"No Bluetooth adapter found"**: Home Assistant cannot see a Bluetooth adapter.
+Check **Settings > System > Hardware**. If Home Assistant runs in a virtual
+machine, pass the adapter through to it. The add-on keeps running and restarts by
+itself when an adapter is found.
+
+**"Bluetooth adapter is off"**: The adapter is recognized but not powered on. The
+add-on does not switch adapters on. Unplug it and plug it back in, or restart the
+Home Assistant host.
 
 **Device not appearing in scan**: Make sure the speaker is in pairing mode.
 Some devices exit pairing mode after 30–60 seconds. When a scan ends, the add-on
