@@ -1270,7 +1270,7 @@ async function copyMpdHostname(btn) {
     return;
   }
   const icon = btn.querySelector("i");
-  icon.className = "fas fa-check text-success";
+  icon.className = "fas fa-check";
   btn.title = "Copied";
   setTimeout(() => {
     icon.className = "fas fa-copy";
