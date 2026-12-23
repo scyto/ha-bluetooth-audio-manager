@@ -11,8 +11,12 @@ CI has no Bluetooth adapter, no D-Bus, and no PulseAudio server. Everything here
 Run the suite with:
 
 ```bash
-PYTHONPATH=src python -m unittest discover -s tests -t . -v
+PYTHONPATH=src python -m unittest discover -s tests -t . -v   # Python
+node tests/js/test_escaping.js                                # frontend escaping
 ```
+
+Both run in CI. The Playwright browser suite (`tests/e2e/`) is local-only — see
+[tests/README.md](../tests/README.md).
 
 ## The habit that matters most
 
@@ -127,14 +131,15 @@ Compare `bluetooth_audio_manager/config.yaml` and `bluetooth_audio_manager_dev/c
 
 **Why:** the Supervisor reads add-on metadata from `main`, and the dev build workflow syncs `config.yaml` and `apparmor.txt` from dev→main. Any *new* metadata file added to the dev slug must be added to that sync step too — a drift this test would surface. See #215.
 
-### 10. Frontend helpers
+### 10. Frontend helpers — **partly done in #307**
 
-**Where:** new `tests/js/`, run with `node --test`
-**Only if the JS surface is worth a second toolchain**
+**Where:** `tests/js/test_escaping.js`
 
-`profileLabels()` and the device-card rendering helpers in `web/static/app.js` — mainly the UUID→label mapping.
+The question "is the JS surface worth a second toolchain?" was answered by an actual XSS bug: `escapeHtml()` was being used inside a quoted attribute, where it does not escape quotes, so a device name of `x" onmouseover="…` landed an event handler in the panel. Device names come from Bluetooth advertisements, which makes this attacker-controlled input.
 
-> Landed on `dev` after v2.1.0: an escaping test suite on bare `node` (no toolchain), added alongside an XSS fix. It ships to `main` with the next release.
+The answer was **no second toolchain** — the suite runs on bare `node` with no `package.json`, no dependencies, and no test framework, so it costs one CI step. It extracts the helpers and `buildDeviceCard()` out of `app.js` by name and renders cards from hostile input. `tests/e2e/test_xss_browser.py` backs it with a real browser locally.
+
+**Still open:** `profileLabels()` and the UUID→label mapping, the original subject of this item. Same harness, no new infrastructure needed.
 
 ---
 

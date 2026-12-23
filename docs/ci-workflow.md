@@ -48,10 +48,16 @@ A single `Unit tests` job on `ubuntu-latest`:
    contributors on macOS aren't blocked; this step makes sure a skip can never
    silently hide a broken import
 5. **Run unit tests** — `python -m unittest discover -s tests -t . -v`
+6. **Run frontend escaping tests** — `node tests/js/test_escaping.js`, guarding the
+   output escaping in `web/static/app.js` against XSS via device names. Bare `node`,
+   no toolchain or dependencies
+
+The Playwright browser suite (`tests/e2e/`) is deliberately **not** in CI — it needs a
+~95 MB browser download. It self-skips when Playwright is absent and is run locally
+when touching escaping or device rendering. See [tests/README.md](../tests/README.md).
 
 There is no Bluetooth adapter, D-Bus, or PulseAudio server in CI, so the suite covers
-decisions made *about* hardware data rather than hardware behaviour itself. See
-[tests/README.md](../tests/README.md).
+decisions made *about* hardware data rather than hardware behaviour itself.
 
 ## Build Flow
 

@@ -160,7 +160,8 @@ def create_api_routes(
 
         Accepts {"adapter": "hci1", "clean": true}.
         When clean=true, disconnects and removes all devices before saving.
-        Requires a restart to take effect.
+        Requires a restart to take effect, unless it is the adapter already
+        in use (which locks in what "auto" picked).
         """
         try:
             body = await request.json()
@@ -182,19 +183,23 @@ def create_api_routes(
                 )
 
             clean = body.get("clean", False)
+            restart_required = clean or not manager.is_adapter_in_use(adapter_name)
             if clean:
                 await manager.clear_all_devices()
 
             manager.config.bt_adapter = adapter_name
+            manager.config.last_adapter = ""  # the user chose; nothing to compare with
             manager.config.save_settings()
+            if not restart_required:
+                manager.adapter_locked_in()
 
             logger.info(
-                "Adapter selection changed to %s (restart required, clean=%s)",
-                adapter_name, clean,
+                "Adapter selection changed to %s (restart required=%s, clean=%s)",
+                adapter_name, restart_required, clean,
             )
             return web.json_response({
                 "adapter": adapter_name,
-                "restart_required": True,
+                "restart_required": restart_required,
                 "cleaned": clean,
             })
         except Exception as e:
@@ -324,14 +329,21 @@ def create_api_routes(
 
     @routes.post("/api/forget")
     async def forget(request: web.Request) -> web.Response:
-        """Unpair and remove a device completely."""
+        """Unpair and remove a device, from one adapter or from all of them."""
         address = None
         try:
             body = await request.json()
             address, err = _get_validated_address(body)
             if err:
                 return err
-            await manager.forget_device(address)
+            adapter = body.get("adapter") or None
+            if adapter is not None and not (
+                isinstance(adapter, str) and re.fullmatch(r"hci\d+", adapter)
+            ):
+                return web.json_response(
+                    {"error": "adapter must be an hciN name"}, status=400
+                )
+            await manager.forget_device(address, adapter)
             return web.json_response({"forgotten": True, "address": address})
         except Exception as e:
             logger.error("Forget failed for %s: %s", address, e)
@@ -808,6 +820,11 @@ def create_api_routes(
             await ws.send_json({
                 "type": "scan_state",
                 "scanning": manager.is_scanning,
+            })
+
+            await ws.send_json({
+                "type": "adapter_problem",
+                "problem": manager.adapter_problem,
             })
 
             # Replay recent MPRIS/AVRCP events

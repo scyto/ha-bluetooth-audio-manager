@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import re
 
 from dbus_next import Variant
 from dbus_next.aio import MessageBus
@@ -50,6 +51,10 @@ class AdapterNotPoweredError(Exception):
     """Raised when the Bluetooth adapter is not powered on."""
 
 
+# "LE-Bose Micro SoundLink", "LE_WH-1000XM4": the LE side of a dual-mode speaker
+_LE_NAME_RE = re.compile(r"^LE[-_]\s*(\S.*)$")
+
+
 class BluezAdapter:
     """Wraps org.bluez.Adapter1 for A2DP device discovery.
 
@@ -68,6 +73,9 @@ class BluezAdapter:
         # Tracks addresses already logged during this scan session,
         # so each device is logged at INFO only once per scan.
         self._logged_cache: set[str] = set()
+        # Speakers heard during this scan that are not in pairing mode
+        # (address -> display name).
+        self._not_pairing: dict[str, str] = {}
 
     async def initialize(self) -> None:
         """Connect to the adapter's D-Bus interfaces.
@@ -115,8 +123,14 @@ class BluezAdapter:
             }
         )
         self._logged_cache.clear()
-        await self._adapter_iface.call_start_discovery()
+        self._not_pairing.clear()
+        # Set first: a scan cancelled during this call must still be stopped.
         self._discovering = True
+        try:
+            await self._adapter_iface.call_start_discovery()
+        except DBusError:
+            self._discovering = False
+            raise
         logger.info("Device discovery started (all transports, no UUID filter)")
 
     async def stop_discovery(self) -> None:
@@ -167,6 +181,33 @@ class BluezAdapter:
                 logger.debug("RSSI refresh stop failed: %s", e)
         finally:
             self._rssi_refreshing = False
+
+    @property
+    def speakers_not_pairing(self) -> dict[str, str]:
+        """Speakers heard in the last scan that are not in pairing mode."""
+        return dict(self._not_pairing)
+
+    def _note_not_pairing(self, path: str, props: dict) -> None:
+        """Remember a speaker that is in range but not in pairing mode.
+
+        Dual-mode speakers advertise over LE all the time, commonly under their
+        own name with an "LE-" or "LE_" prefix, but only answer the classic
+        inquiry (which supplies the Class of Device) in pairing mode.  RSSI is
+        present only while discovery hears the device, so cached ones are out.
+        """
+        def val(key):
+            v = props.get(key)
+            return v.value if v is not None else None
+
+        match = _LE_NAME_RE.match(val("Name") or "")
+        if (
+            match
+            and path.startswith(self._adapter_path + "/")
+            and val("RSSI") is not None
+            and not val("Class")
+            and not val("Paired")
+        ):
+            self._not_pairing[val("Address")] = match.group(1)
 
     def clear_logged_cache(self) -> None:
         """Clear the per-scan device log cache to prevent unbounded growth."""
@@ -241,6 +282,8 @@ class BluezAdapter:
 
             if not uuid_matched and not cod_matched:
                 skipped += 1
+                if cod_fallback:
+                    self._note_not_pairing(path, props)
                 addr_v = props.get("Address")
                 addr = addr_v.value if addr_v else "??:??"
                 name_v = props.get("Name")
@@ -281,6 +324,7 @@ class BluezAdapter:
             # Log accepted devices once per scan so the full picture is visible
             addr = address_variant.value if address_variant else "??:??"
             name = name_variant.value if name_variant else "unknown"
+            self._not_pairing.pop(addr, None)  # it entered pairing mode
             if addr not in self._logged_cache:
                 self._logged_cache.add(addr)
                 cod_str = (
@@ -354,6 +398,13 @@ class BluezAdapter:
                 }
             )
 
+        # Some speakers use a different address for LE, so match by name too.
+        accepted = {d["name"].casefold() for d in devices}
+        self._not_pairing = {
+            addr: name for addr, name in self._not_pairing.items()
+            if name.casefold() not in accepted
+        }
+
         if not self._discovering:
             parts = [
                 f"{len(objects)} BlueZ objects scanned",
@@ -377,11 +428,14 @@ class BluezAdapter:
             logger.warning("Failed to remove device %s: %s", device_path, e)
 
     @staticmethod
-    async def remove_device_any_adapter(bus: MessageBus, address: str) -> bool:
+    async def remove_device_any_adapter(
+        bus: MessageBus, address: str, only_adapter: str | None = None,
+    ) -> bool:
         """Find and remove a device from ALL adapters that have it.
 
         Searches all adapters via ObjectManager for a device with the given
-        MAC address and calls RemoveDevice on every owning adapter.
+        MAC address and calls RemoveDevice on every owning adapter, or just
+        on *only_adapter* (a D-Bus path) when given.
         Returns True if the device was removed from at least one adapter.
         """
         dev_suffix = f"/dev_{address.replace(':', '_')}"
@@ -396,6 +450,8 @@ class BluezAdapter:
                 continue
             # Found the device — extract adapter path (e.g. /org/bluez/hci0)
             adapter_path = path[: path.rfind("/")]
+            if only_adapter and adapter_path != only_adapter:
+                continue
             try:
                 intr = await bus.introspect(BLUEZ_SERVICE, adapter_path)
                 adapter_proxy = bus.get_proxy_object(BLUEZ_SERVICE, adapter_path, intr)
@@ -406,7 +462,7 @@ class BluezAdapter:
             except DBusError as e:
                 logger.warning("Failed to remove %s from %s: %s", path, adapter_path, e)
         if not removed_any:
-            logger.warning("Device %s not found on any adapter", address)
+            logger.warning("Device %s not found on %s", address, only_adapter or "any adapter")
         return removed_any
 
     async def discover_for_duration(self, seconds: int) -> list[dict]:

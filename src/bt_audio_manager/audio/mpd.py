@@ -12,6 +12,7 @@ import asyncio
 import logging
 import os
 import textwrap
+from collections.abc import Awaitable, Callable
 
 from mpd.asyncio import MPDClient
 
@@ -32,6 +33,7 @@ class MPDManager:
         speaker_name: str,
         password: str | None = None,
         log_level: str = "info",
+        wake_sink: Callable[[str], Awaitable[bool]] | None = None,
     ) -> None:
         self._address = address
         self._port = port
@@ -53,6 +55,8 @@ class MPDManager:
         self._connect_lock = asyncio.Lock()
         self._sink_name: str | None = None
         self._stderr_task: asyncio.Task | None = None
+        self._wake_sink = wake_sink  # ends a Power Save suspend of the given sink
+        self._wake_task: asyncio.Task | None = None
 
     # -- Lifecycle --
 
@@ -108,6 +112,11 @@ class MPDManager:
             and self._process is not None
             and self._process.returncode is None
         )
+
+    @property
+    def pid(self) -> int | None:
+        """PID of the running daemon (None when not running)."""
+        return self._process.pid if self.is_running else None
 
     @property
     def port(self) -> int:
@@ -225,23 +234,58 @@ class MPDManager:
         await asyncio.sleep(0.5)
         if self._process.returncode is not None:
             stderr = await self._process.stderr.read()
-            raise RuntimeError(f"MPD failed to start: {stderr.decode().strip()}")
+            raise RuntimeError(f"MPD failed to start: {stderr.decode(errors='replace').strip()}")
         logger.info("MPD daemon started (pid=%d, port=%d)", self._process.pid, self._port)
         # Stream MPD's stderr to our logger so errors are visible
         self._stderr_task = asyncio.create_task(self._stream_stderr())
 
     async def _stream_stderr(self) -> None:
-        """Read MPD stderr line by line and forward to our logger."""
-        try:
-            while self._process and self._process.stderr:
-                line = await self._process.stderr.readline()
-                if not line:
-                    break
-                text = line.decode().rstrip()
-                if text:
-                    logger.info("[mpd:%d] %s", self._port, text)
-        except Exception:
-            pass
+        """Read MPD stderr line by line and forward to our logger.
+
+        Must not stop while MPD runs: once nobody empties the pipe it fills
+        up, and MPD hangs on its next log line.
+        """
+        stderr = self._process.stderr
+        while True:
+            try:
+                line = await stderr.readline()
+            except ValueError:
+                continue  # line over the size limit; asyncio has dropped it
+            if not line:
+                break
+            # Stream titles and URLs are logged as received, not always UTF-8
+            text = line.decode(errors="replace").rstrip()
+            if text:
+                logger.info("[mpd:%d] %s", self._port, text)
+            if text.endswith("(pulse): suspended") and (
+                self._wake_task is None or self._wake_task.done()
+            ):
+                self._wake_task = asyncio.create_task(self._wake_and_play())
+
+    async def _wake_and_play(self) -> None:
+        """Wake a speaker suspended by Power Save and play what MPD could not.
+
+        MPD refuses to play on a suspended sink: it pauses with an error and
+        does not try again.  A pause or stop by the user has no error, and is
+        left alone.
+
+        Not cancelled by stop(), which could interrupt a PulseAudio call.
+        """
+        if self._wake_sink and self._sink_name:
+            await self._wake_sink(self._sink_name)
+        retries = 5  # the Bluetooth link can take a moment to come back
+        for attempt in range(retries + 1):
+            await asyncio.sleep(1 if attempt else 0.2)
+            if not self._running:
+                return
+            status = await self.get_status()
+            if attempt == 0 and status.get("state") == "play":
+                continue  # logged, but not paused yet
+            if status.get("state") != "pause" or "error" not in status:
+                return
+            if attempt < retries:
+                await self.handle_command("Play", "")
+        logger.warning("MPD could not play on the suspended speaker (port %d)", self._port)
 
     # -- Client connection --
 
@@ -329,6 +373,46 @@ class MPDManager:
             logger.warning("MPD command %s failed (port %d): %s", command, self._port, e)
             if self._is_connection_error(e):
                 self._disconnect_client()
+
+    async def restart_playback(self) -> bool:
+        """Stop and start playback, re-opening the stream and the audio output.
+
+        Used after a Bluetooth discovery scan, which can stall the A2DP link
+        long enough that MPD's output never recovers on its own (#319).
+
+        Only acts while MPD is playing *now*, so a stream the user paused or
+        stopped in the meantime stays that way.  Media with a known length
+        continues where it was; live streams have no position to return to.
+        """
+        await self._ensure_connected()
+        if not self._client:
+            return False
+        try:
+            status = await self._client.status()
+            if status.get("state") != "play":
+                return False
+            song = status.get("song")
+            seekable = song is not None and float(status.get("duration") or 0) > 0
+            # No pause between stop and play: a stop or track change by the
+            # user in that gap would be overridden, and MPD cannot tell their
+            # stop from ours.  stop alone already closes the output.
+            await self._client.stop()
+            if seekable:
+                try:
+                    # seek also starts playback from the stopped state
+                    await self._client.seek(song, status.get("elapsed", "0"))
+                    return True
+                except Exception as e:
+                    if self._is_connection_error(e):
+                        raise
+                    logger.debug("MPD seek after restart failed (port %d): %s", self._port, e)
+            await self._client.play()
+            return True
+        except Exception as e:
+            logger.warning("MPD restart failed (port %d): %s", self._port, e)
+            if self._is_connection_error(e):
+                self._disconnect_client()
+            return False
 
     async def set_volume(self, vol_pct: int) -> None:
         """Set MPD volume (0-100)."""

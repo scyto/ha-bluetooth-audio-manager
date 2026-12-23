@@ -43,7 +43,7 @@ Bluetooth integration (used for BLE sensors, beacons, etc.):
 
 The header bar contains:
 
-- **Build info pill** — shows the version string (e.g. `2.1.0` for stable
+- **Build info pill** — shows the version string (e.g. `2.2.0` for stable
   builds, or `sha-4f99686` for dev)
 - **Views** dropdown — switch between **Events** and **Logs** views
 - **Settings** dropdown — open **App Settings** or **Bluetooth Adapters**
@@ -57,7 +57,11 @@ A responsive grid of device cards plus the **Add Device** tile.
 
 **Add Device tile** — click to start a Bluetooth discovery scan. While
 scanning, the tile shows a spinner and countdown (e.g. "Scanning... 15s").
-Discovered devices appear incrementally as the scan progresses.
+Discovered devices appear incrementally as the scan progresses. Pressing
+**Pair** ends the scan.
+
+Scanning interrupts Bluetooth playback, so the add-on asks first if audio is
+playing.
 
 **Device cards** show:
 
@@ -73,7 +77,8 @@ Discovered devices appear incrementally as the scan progresses.
   - **Red** — weak or very weak signal, actively updated (audio may stutter)
   - **Grey** — last known signal from discovery time. The device is BR/EDR-only
     (Classic Bluetooth) and cannot be measured while connected. Dual-mode
-    devices (BLE + BR/EDR) refresh automatically every 60 seconds.
+    devices (BLE + BR/EDR) refresh automatically every 60 seconds while
+    no Bluetooth audio is playing (a refresh would interrupt playback).
 - **Audio sink info** (connected devices) — sample rate, channels, codec,
   volume percentage, and streaming state (Streaming / Idle / Suspended)
 - **Feature badges** — enabled per-device features: Power Save, Stay Awake,
@@ -82,6 +87,10 @@ Discovered devices appear incrementally as the scan progresses.
   *Dismiss*
 - **Device menu** (**⋮**) — for paired/stored devices, contains:
   **Settings**, **Force Reconnect** (if connected), and **Forget Device**
+
+A speaker that is also paired with another adapter gets a second card reading
+"Paired on hci1, not the adapter in use". **Forget** on that card removes only
+that pairing; the speaker keeps working on the adapter in use.
 
 ### Events view
 
@@ -160,6 +169,11 @@ Controls what happens when audio playback stops on a connected device.
 | **Stay Awake** | Streams inaudible audio to prevent the speaker from auto-shutting down. Two methods: **Infrasound** (2 Hz sine wave — recommended; fools silence detection) or **Silence** (PCM zeros — lower CPU, but some speakers still detect this as silence). |
 | **Auto-Disconnect** | Fully disconnects the Bluetooth device after a configurable idle timeout: *5*, *15*, *30*, or *60 minutes*. The device will reconnect automatically if Auto Reconnect is enabled. |
 
+With **Power Save**, the sound can crackle or be of lower quality for a few
+seconds when playback wakes a suspended speaker, while the Bluetooth link gets
+back up to speed. If this bothers you, use **Default** or **Stay Awake**, which
+keep the link open.
+
 ### MPD Media Player
 
 Each connected speaker can optionally run its own MPD (Music Player Daemon)
@@ -184,10 +198,9 @@ when MPD starts. MPD's software volume then acts as the single volume knob — s
 | **TTS with volume preset** | Automation sets volume then speaks → plays at that level |
 
 To add the speaker to HA: install the **MPD** integration and point it at
-the port shown in the device settings (e.g. port 6600). The hostname and
-password status are displayed in **Settings > App Settings** under
-"MPD Connection Info". Use that hostname when configuring the MPD integration
-in HA.
+the hostname and port shown under **MPD Media Player** in the device's settings
+modal (e.g. port 6600). Use the copy button next to the hostname: a space in front
+of it makes HA report "Failed to connect".
 
 ### Media Buttons (AVRCP)
 
@@ -220,6 +233,20 @@ configured in Home Assistant's Bluetooth integration.
 dialog warns that all current device pairings will be cleared. The add-on
 restarts with the new adapter. The adapter selection is stored by MAC address
 so it survives reboots.
+
+**Always use this:** if you never selected an adapter, the add-on picks one at
+each start, and adding another adapter can change its choice. Click **Always use
+this** on the adapter in use to lock it in. Your pairings are kept.
+
+**If the adapter is unplugged or replaced:** a red error stays on the main page
+until it is resolved, and automatic reconnection to your speakers pauses. Plug
+the original adapter back in and the add-on restarts by itself, or use the
+error's **Bluetooth Adapters** button to select another one. Pairings belong to
+an adapter, so speakers must be paired again after changing it.
+
+If the selected adapter is missing but your speakers are already paired with
+another one, they keep working. Click **Always use this** on that adapter to
+keep it and clear the error; nothing is unpaired.
 
 ## Usage
 
@@ -277,11 +304,19 @@ Full guide with automation examples and troubleshooting:
 
 ## Troubleshooting
 
-**"Bluetooth adapter is not powered"**: Ensure your Bluetooth hardware is
-recognized by HAOS. Check Settings > System > Hardware.
+**"No Bluetooth adapter found"**: Home Assistant cannot see a Bluetooth adapter.
+Check **Settings > System > Hardware**. If Home Assistant runs in a virtual
+machine, pass the adapter through to it. The add-on keeps running and restarts by
+itself when an adapter is found.
+
+**"Bluetooth adapter is off"**: The adapter is recognized but not powered on. The
+add-on does not switch adapters on. Unplug it and plug it back in, or restart the
+Home Assistant host.
 
 **Device not appearing in scan**: Make sure the speaker is in pairing mode.
-Some devices exit pairing mode after 30–60 seconds.
+Some devices exit pairing mode after 30–60 seconds. When a scan ends, the add-on
+names some speakers that are in range but not in pairing mode. Not every
+speaker can be recognised this way.
 
 **Connected but no audio**: Check Settings > System > Audio to verify the
 Bluetooth sink is listed. Try setting it as the default output.

@@ -15,7 +15,7 @@ openapi: 3.0.3
 
 info:
   title: Bluetooth Audio Manager API
-  version: "1.0"
+  version: "1.2"
   description: |
     REST API for managing Bluetooth A2DP audio devices — discovery, pairing,
     connection lifecycle, per-device audio settings, and diagnostics.
@@ -265,6 +265,10 @@ paths:
       description: >
         Runs the full onboarding sequence: pair, mark trusted, persist to the
         device store, then connect. The device must be in pairing mode.
+
+
+        A running scan is stopped first. If the device does not answer, pairing
+        is tried once more before the request fails.
       requestBody:
         required: true
         content:
@@ -388,11 +392,25 @@ paths:
         **Destructive.** Unpairs the device in BlueZ and deletes it from the
         persistent store along with its per-device settings. Re-adding it
         requires putting the device back into pairing mode.
+
+
+        Without `adapter`, the pairing is removed from every adapter. With it,
+        only from that one; if the adapter in use also has the device, the
+        device stays in the store and keeps working.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/AddressRequest" }
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/AddressRequest"
+                - type: object
+                  properties:
+                    adapter:
+                      type: string
+                      pattern: "^hci[0-9]+$"
+                      description: Remove only this adapter's pairing.
+                      example: hci1
       responses:
         "200":
           description: Device removed.
@@ -516,7 +534,9 @@ paths:
       summary: Select the Bluetooth adapter
       description: >
         Persists the selection to `settings.json`. **Requires a restart** to
-        take effect — the response always carries `restart_required: true`.
+        take effect, unless you send the MAC address of the adapter already in
+        use, which locks in what `auto` picked. Check `restart_required` in
+        the response.
 
 
         Setting `clean: true` disconnects and removes every device first;
@@ -819,8 +839,8 @@ paths:
         `text/event-stream`, which breaks streaming (supervisor#6470).
 
         On connect, the server replays current state before switching to live
-        events: `devices_changed`, `sinks_changed`, `scan_state`, then buffered
-        `mpris_command`, `avrcp_event`, and `log_entry` entries, then any
+        events: `devices_changed`, `sinks_changed`, `scan_state`,
+        `adapter_problem`, then buffered `mpris_command`, `avrcp_event`, and `log_entry` entries, then any
         pending `toast`.
 
         Every message is a JSON object with a `type` field:
@@ -830,6 +850,7 @@ paths:
         | `devices_changed` | `devices`: array of Device |
         | `sinks_changed` | `sinks`: array of Sink |
         | `scan_state` | `scanning`: boolean |
+        | `adapter_problem` | `problem`: null, or an object with `kind` (`none` or `off`: no usable adapter at startup; `missing`, `changed`, or `fallback`: the selected adapter is absent but speakers work on another one), `expected` and `current` (MAC or null), `title`, `message` |
         | `settings_changed` | the RuntimeSettings fields |
         | `log_entry` | `ts`, `level`, `logger`, `message` |
         | `mpris_command` | `command`, `detail`, `ts`, `address` |
@@ -968,6 +989,14 @@ components:
           type: string
           description: Adapter the device was seen on. Empty for stored-but-offline devices.
           example: hci0
+        other_adapter:
+          type: boolean
+          description: Paired or connected on an adapter other than the one in use.
+        leftover:
+          type: boolean
+          description: >
+            As `other_adapter`, and the adapter in use has this device too, so
+            it is listed twice. Only `/api/forget` with `adapter` applies here.
         paired: { type: boolean }
         connected: { type: boolean }
         stored:
@@ -1135,6 +1164,9 @@ components:
         selected:
           type: boolean
           description: The adapter this add-on is currently using.
+        locked:
+          type: boolean
+          description: Chosen by MAC address rather than picked by `auto`.
         ble_scanning:
           type: boolean
           description: Mirrors `discovering`; the adapter is running a scan.

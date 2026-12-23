@@ -46,15 +46,32 @@ async function apiPut(path, body = {}) {
 }
 
 function escapeHtml(text) {
+  // Safe for TEXT positions only. Serialising a text node escapes & < > per the
+  // HTML spec, but NOT quotes — so this is NOT sufficient inside a quoted
+  // attribute value. Use escapeAttr() there.
   const div = document.createElement("div");
   div.textContent = text || "";
   return div.innerHTML;
 }
 
+function escapeAttr(text) {
+  // Safe for quoted attribute values. Device names and adapter aliases arrive
+  // from Bluetooth advertisements, so a name like  x" onmouseover="alert(1)
+  // would otherwise close the attribute and inject a handler.
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function safeJsString(text) {
   // Escape for embedding in a JS single-quoted string inside an HTML attribute.
   // Order matters: backslashes first, then quotes, then HTML-significant chars.
-  return (text || "")
+  // Coerce first: callers pass numeric fields (mpd_port) too, and .replace()
+  // on a number throws.
+  return String(text ?? "")
     .replace(/\\/g, "\\\\")
     .replace(/'/g, "\\'")
     .replace(/"/g, "\\x22")
@@ -87,7 +104,7 @@ function switchView(viewName) {
 // Section 4: Toast Notifications
 // ============================================
 
-function showToast(message, level = "info") {
+function showToast(message, level = "info", delay = 5000) {
   const container = $("#toast-container");
   const icons = {
     info: "fas fa-info-circle text-primary",
@@ -115,7 +132,7 @@ function showToast(message, level = "info") {
   `;
 
   container.appendChild(toastEl);
-  const toast = new bootstrap.Toast(toastEl, { delay: 5000 });
+  const toast = new bootstrap.Toast(toastEl, { delay });
   toastEl.addEventListener("hidden.bs.toast", () => toastEl.remove());
   toast.show();
 }
@@ -165,6 +182,33 @@ function hideWarningBanner() {
   if (existing) existing.remove();
 }
 
+// Stays until the server reports the adapter problem as resolved, so it has no
+// close button. Built separately so tests can render it without a DOM.
+function buildAdapterProblem(problem) {
+  return `
+    <i class="fas fa-times-circle"></i>
+    <div class="flex-grow-1">
+      <strong>${escapeHtml(problem.title)}</strong>
+      <div>${escapeHtml(problem.message)}</div>
+    </div>
+    <button type="button" class="btn btn-sm btn-danger text-nowrap" onclick="openAdaptersModal()">
+      <i class="fas fa-microchip me-1"></i>Bluetooth Adapters
+    </button>
+  `;
+}
+
+function setAdapterProblem(problem) {
+  $("#adapter-problem")?.remove();
+  const container = $("#alert-container");
+  if (!problem || !container) return;
+  const el = document.createElement("div");
+  el.id = "adapter-problem";
+  el.className = "alert alert-danger d-flex flex-wrap flex-md-nowrap align-items-center gap-2 mb-3";
+  el.setAttribute("role", "alert");
+  el.innerHTML = buildAdapterProblem(problem);
+  container.prepend(el);
+}
+
 // ============================================
 // Section 5a: Scanning State
 // ============================================
@@ -175,8 +219,11 @@ let scanSecondsRemaining = 0;
 
 function setScanningState(scanning, duration) {
   isScanning = scanning;
-  if (scanning && duration) {
-    scanSecondsRemaining = duration;
+  // duration arrives from an API response or a WebSocket frame and is rendered
+  // into the scan tile, so pin it to a number at the boundary.
+  const seconds = Math.max(0, Math.floor(Number(duration) || 0));
+  if (scanning && seconds) {
+    scanSecondsRemaining = seconds;
     clearInterval(scanTimerId);
     scanTimerId = setInterval(() => {
       scanSecondsRemaining--;
@@ -344,7 +391,7 @@ function buildFeatureBadges(device) {
     badges.push('<span class="feature-badge border-warning text-warning"><i class="fas fa-plug me-1"></i>Auto-Disconnect</span>');
   }
   if (device.mpd_enabled) {
-    badges.push(`<span class="feature-badge border-primary text-primary"><i class="fas fa-music me-1"></i>MPD :${device.mpd_port || "?"}</span>`);
+    badges.push(`<span class="feature-badge border-primary text-primary"><i class="fas fa-music me-1"></i>MPD :${escapeHtml(String(device.mpd_port || "?"))}</span>`);
   }
   return badges.join("");
 }
@@ -391,20 +438,25 @@ function buildDeviceCard(d) {
     : d.paired
       ? "Paired"
       : "Discovered";
+  const safeAdapter = safeJsString(d.adapter || "");
 
   // --- Kebab menu (paired/stored only) ---
   let kebab = "";
   if (d.stored || d.paired) {
-    const audioProfile = d.audio_profile || "a2dp";
-    const idleMode = d.idle_mode || "default";
-    const kaMethod = d.keep_alive_method || "infrasound";
-    const powerSaveDelay = d.power_save_delay ?? 0;
-    const autoDisconnectMinutes = d.auto_disconnect_minutes ?? 30;
-    const mpdEnabled = d.mpd_enabled || false;
-    const mpdPort = d.mpd_port || "";
-    const mpdHwVolume = d.mpd_hw_volume ?? 100;
-    const avrcpEnabled = d.avrcp_enabled ?? true;
+    // Every value below lands inside a JS string literal in an onclick
+    // attribute, so strings go through safeJsString and numerics/booleans are
+    // coerced — never interpolated raw.
+    const audioProfile = safeJsString(d.audio_profile || "a2dp");
+    const idleMode = safeJsString(d.idle_mode || "default");
+    const kaMethod = safeJsString(d.keep_alive_method || "infrasound");
+    const powerSaveDelay = Number(d.power_save_delay) || 0;
+    const autoDisconnectMinutes = Number(d.auto_disconnect_minutes ?? 30) || 0;
+    const mpdEnabled = !!d.mpd_enabled;
+    const mpdPort = safeJsString(d.mpd_port ?? "");
+    const mpdHwVolume = Number(d.mpd_hw_volume ?? 100) || 0;
+    const avrcpEnabled = !!(d.avrcp_enabled ?? true);
     const safeName = safeJsString(d.name);
+    const safeAddr = safeJsString(d.address);
     const uuidsJson = safeJsString(JSON.stringify(d.uuids || []));
     kebab = `
       <div class="dropdown">
@@ -413,14 +465,14 @@ function buildDeviceCard(d) {
           <i class="fas fa-ellipsis-v"></i>
         </button>
         <ul class="dropdown-menu dropdown-menu-end">
-          <li><a class="dropdown-item" href="#" onclick="openDeviceSettings('${d.address}', '${safeName}', '${audioProfile}', '${idleMode}', '${kaMethod}', ${powerSaveDelay}, ${autoDisconnectMinutes}, ${mpdEnabled}, '${mpdPort}', ${mpdHwVolume}, ${avrcpEnabled}, '${uuidsJson}'); return false;">
+          ${d.leftover ? "" : `<li><a class="dropdown-item" href="#" onclick="openDeviceSettings('${safeAddr}', '${safeName}', '${audioProfile}', '${idleMode}', '${kaMethod}', ${powerSaveDelay}, ${autoDisconnectMinutes}, ${mpdEnabled}, '${mpdPort}', ${mpdHwVolume}, ${avrcpEnabled}, '${uuidsJson}'); return false;">
             <i class="fas fa-cog me-2"></i>Settings
-          </a></li>
-          ${d.connected ? `<li><a class="dropdown-item" href="#" onclick="forceReconnectDevice('${d.address}'); return false;">
+          </a></li>`}
+          ${d.connected && !d.leftover ? `<li><a class="dropdown-item" href="#" onclick="forceReconnectDevice('${safeAddr}'); return false;">
             <i class="fas fa-sync me-2"></i>Force Reconnect
           </a></li>` : ""}
-          <li><hr class="dropdown-divider"></li>
-          <li><a class="dropdown-item text-danger" href="#" onclick="forgetDevice('${d.address}'); return false;">
+          ${d.leftover ? "" : '<li><hr class="dropdown-divider"></li>'}
+          <li><a class="dropdown-item text-danger" href="#" onclick="forgetDevice('${safeAddr}', '${safeAdapter}'); return false;">
             <i class="fas fa-trash me-2"></i>Forget Device
           </a></li>
         </ul>
@@ -440,13 +492,15 @@ function buildDeviceCard(d) {
     const clip = clipPct[d.signal_quality] || 0;
     const clipStyle = clip ? ` style="clip-path:inset(0 ${clip}% 0 0)"` : "";
     const title = stale ? `${d.signal_quality || "unknown"} (last seen during scan)` : (d.signal_quality || "unknown");
-    rssiHtml = ` <i class="fas fa-signal ${colorClass}"${clipStyle} title="${title}"></i> <small class="${stale ? "text-secondary" : "text-muted"}">${d.rssi} dBm</small>`;
+    rssiHtml = ` <i class="fas fa-signal ${colorClass}"${clipStyle} title="${escapeAttr(title)}"></i> <small class="${stale ? "text-secondary" : "text-muted"}">${escapeHtml(String(d.rssi))} dBm</small>`;
   }
 
   // --- Profiles text (always rendered in a fixed-height slot) ---
   const profiles = profileLabels(d.uuids);
   let profilesHtml = "";
-  if (d.cod_matched && !d.paired) {
+  if (d.other_adapter) {
+    profilesHtml = `<span class="text-warning-emphasis"><i class="fas fa-info-circle me-1"></i>Paired on ${escapeHtml(d.adapter)}, not the adapter in use</span>`;
+  } else if (d.cod_matched && !d.paired) {
     profilesHtml = '<span class="text-warning-emphasis"><i class="fas fa-info-circle me-1"></i>Detected by device class \u2014 pair to confirm audio support</span>';
   } else if (d.paired && !profiles) {
     profilesHtml = '<span class="text-warning-emphasis"><i class="fas fa-exclamation-triangle me-1"></i>Paired but no audio profiles found</span>';
@@ -489,26 +543,35 @@ function buildDeviceCard(d) {
 
   // --- Action buttons ---
   let actionsHtml = "";
-  if (d.connected) {
+  const actionAddr = safeJsString(d.address);
+  if (d.leftover) {
+    // Connect would use the adapter in use, not this pairing, so only offer
+    // to clear it.
     actionsHtml = `
-      <button type="button" class="btn btn-sm btn-outline-danger" onclick="disconnectDevice('${d.address}')">
+      <button type="button" class="btn btn-sm btn-outline-danger" onclick="forgetDevice('${actionAddr}', '${safeAdapter}')">
+        <i class="fas fa-trash me-1"></i>Forget
+      </button>
+    `;
+  } else if (d.connected) {
+    actionsHtml = `
+      <button type="button" class="btn btn-sm btn-outline-danger" onclick="disconnectDevice('${actionAddr}')">
         <i class="fas fa-unlink me-1"></i>Disconnect
       </button>
     `;
-  } else if (d.paired || d.stored) {
+  } else if (d.paired) {
     actionsHtml = `
-      <button type="button" class="btn btn-sm btn-success" onclick="connectDevice('${d.address}')">
+      <button type="button" class="btn btn-sm btn-success" onclick="connectDevice('${actionAddr}')">
         <i class="fas fa-link me-1"></i>Connect
       </button>
     `;
   } else {
     actionsHtml = `
-      <button type="button" class="btn btn-sm btn-primary" onclick="pairDevice('${d.address}')">
+      <button type="button" class="btn btn-sm btn-primary" onclick="pairDevice('${actionAddr}')">
         <i class="fas fa-handshake me-1"></i>Pair
       </button>
-      <button type="button" class="btn btn-sm btn-outline-secondary" onclick="dismissDevice('${d.address}')" title="Dismiss">
+      ${d.stored ? "" : `<button type="button" class="btn btn-sm btn-outline-secondary" onclick="dismissDevice('${actionAddr}', '${safeAdapter}')" title="Dismiss">
         <i class="fas fa-times"></i>
-      </button>
+      </button>`}
     `;
   }
 
@@ -522,7 +585,7 @@ function buildDeviceCard(d) {
       <div class="card device-card h-100${staleClass}">
         <div class="card-body">
           <div class="device-slot-header">
-            <h5 class="card-title mb-0" title="${escapeHtml(d.name)}">${escapeHtml(d.name)}</h5>
+            <h5 class="card-title mb-0" title="${escapeAttr(d.name)}">${escapeHtml(d.name)}</h5>
             <div class="d-flex align-items-center gap-1">
               <span class="badge ${badgeClass}">${statusText}</span>
               ${kebab}
@@ -601,10 +664,15 @@ function renderAdaptersModal(adapters) {
       const displayLabel = friendlyName || a.name;
       const selectBtn =
         !a.selected && a.powered
-          ? `<button type="button" class="btn btn-sm btn-primary" onclick="selectAdapter('${a.address}', '${safeJsString(displayLabel)}')">
+          ? `<button type="button" class="btn btn-sm btn-primary" onclick="selectAdapter('${safeJsString(a.address)}', '${safeJsString(displayLabel)}')">
                <i class="fas fa-check me-1"></i>Select
              </button>`
-          : "";
+          : a.selected && !a.locked
+            ? `<button type="button" class="btn btn-sm btn-outline-primary" onclick="lockAdapter('${safeJsString(a.address)}')"
+                       title="Chosen automatically. Lock it in so adding another adapter cannot change it.">
+                 <i class="fas fa-lock me-1"></i>Always use this
+               </button>`
+            : "";
 
       return `
         <div class="card adapter-card mb-2">
@@ -769,6 +837,8 @@ function clearEvents() {
 // ============================================
 
 const MAX_LOG_ENTRIES = 1000;
+// Mirrors the .log-level.* rules in style.css; anything else falls back to info.
+const LOG_LEVEL_CLASSES = new Set(["debug", "info", "warning", "error"]);
 let allLogEntries = [];
 let logSearchTimer = null;
 
@@ -816,7 +886,10 @@ function renderSingleLogEntry(entry, isNew) {
 
   const d = new Date(entry.ts * 1000);
   const ts = d.toLocaleTimeString() + "." + String(d.getMilliseconds()).padStart(3, "0");
-  const levelClass = entry.level.toLowerCase();
+  // Constrained to a known set: the class lands in an attribute, and an
+  // unexpected level string would otherwise be interpolated raw.
+  const rawLevel = String(entry.level || "").toLowerCase();
+  const levelClass = LOG_LEVEL_CLASSES.has(rawLevel) ? rawLevel : "info";
   const logger = (entry.logger || "").split(".").pop();
 
   el.innerHTML =
@@ -881,8 +954,27 @@ function updateLogsCount() {
 // Section 11: Actions
 // ============================================
 
-async function scanDevices() {
+function audioIsPlaying() {
+  return currentSinks.some((s) => s.state === "running");
+}
+
+function scanDevices() {
   if (isScanning) return;
+  if (audioIsPlaying()) {
+    new bootstrap.Modal("#scanWarningModal").show();
+    return;
+  }
+  startScan();
+}
+
+function notPairingMessage(names) {
+  if (!names || !names.length) return "";
+  const one = names.length === 1;
+  return `${names.join(", ")} ${one ? "is" : "are"} nearby but not in pairing mode. ` +
+    `Put ${one ? "it" : "them"} in pairing mode and scan again.`;
+}
+
+async function startScan() {
   try {
     const result = await apiPost("/api/scan");
     if (result.scanning) {
@@ -928,19 +1020,21 @@ async function forceReconnectDevice(address) {
   }
 }
 
-async function dismissDevice(address) {
+async function dismissDevice(address, adapter) {
   try {
-    await apiPost("/api/forget", { address });
+    await apiPost("/api/forget", { address, adapter });
   } catch (e) {
     showToast(`Dismiss failed: ${e.message}`, "error");
   }
 }
 
 let _pendingForgetAddress = null;
+let _pendingForgetAdapter = null;
 
-function forgetDevice(address) {
+function forgetDevice(address, adapter) {
   _pendingForgetAddress = address;
-  $("#forget-device-address").textContent = address;
+  _pendingForgetAdapter = adapter;
+  $("#forget-device-address").textContent = adapter ? `${address} on ${adapter}` : address;
   new bootstrap.Modal("#forgetDeviceModal").show();
 }
 
@@ -950,7 +1044,7 @@ async function doForgetDevice() {
   _pendingForgetAddress = null;
   bootstrap.Modal.getInstance($("#forgetDeviceModal"))?.hide();
   try {
-    await apiPost("/api/forget", { address });
+    await apiPost("/api/forget", { address, adapter: _pendingForgetAdapter });
   } catch (e) {
     showToast(`Forget failed: ${e.message}`, "error");
   }
@@ -972,6 +1066,21 @@ async function selectAdapter(adapterMac, displayLabel) {
   _pendingAdapterLabel = displayLabel;
   $("#switch-adapter-name").textContent = displayLabel;
   new bootstrap.Modal("#adapterSwitchModal").show();
+}
+
+async function lockAdapter(adapterMac) {
+  try {
+    const result = await apiPost("/api/set-adapter", { adapter: adapterMac });
+    if (result.restart_required) {
+      showBanner("Restarting app with new adapter...");
+      apiPost("/api/restart").catch(() => {});
+      return;
+    }
+    showToast("This adapter will always be used.", "success");
+    loadAdapters();
+  } catch (e) {
+    showToast(`Could not lock in the adapter: ${e.message}`, "error");
+  }
 }
 
 async function doAdapterSwitch(adapterMac, displayLabel, clean) {
@@ -1128,6 +1237,47 @@ function toggleIdleModeOptions() {
   $("#idle-mode-help").textContent = helpTexts[mode] || "";
 }
 
+/**
+ * Copy text to the clipboard; resolves to whether it worked.
+ * navigator.clipboard only exists on https, and HA is often opened over http.
+ */
+async function copyText(text, near) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Next to the button, because an open modal takes the focus back from
+    // anything outside it, and only focused text is copied.
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.readOnly = true;
+    area.style.cssText = "position:fixed;opacity:0";
+    near.after(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { /* reported as not copied */ }
+    area.remove();
+    near.focus();
+    return ok;
+  }
+}
+
+async function copyMpdHostname(btn) {
+  // A space before the name makes HA's MPD setup fail with "Failed to connect"
+  const ok = await copyText($("#mpd-hostname").textContent.trim(), btn);
+  if (!ok) {
+    showToast("Could not copy. Click the hostname to select it, then copy it.", "warning");
+    return;
+  }
+  const icon = btn.querySelector("i");
+  icon.className = "fas fa-check";
+  btn.title = "Copied";
+  setTimeout(() => {
+    icon.className = "fas fa-copy";
+    btn.title = "Copy hostname";
+  }, 1500);
+}
+
 function toggleMpdConfigVisibility() {
   const enabled = $("#setting-mpd-enabled").checked;
   $("#mpd-config-group").style.display = enabled ? "" : "none";
@@ -1265,6 +1415,8 @@ function connectWebSocket() {
         setScanningState(false);
         if (msg.error) {
           showToast(`Scan failed: ${msg.error}`, "error");
+        } else if (msg.not_pairing?.length) {
+          showToast(notPairingMessage(msg.not_pairing), "warning", 15000);
         }
         break;
       case "scan_state":
@@ -1284,6 +1436,10 @@ function connectWebSocket() {
         break;
       case "toast":
         showToast(msg.message, msg.level || "info");
+        break;
+      case "adapter_problem":
+        // Sent on connect (null when all is well) and whenever it changes
+        setAdapterProblem(msg.problem);
         break;
       case "warning_banner":
         showWarningBanner(msg.message);
@@ -1415,6 +1571,12 @@ document.addEventListener("DOMContentLoaded", () => {
   if (confirmForgetBtn) {
     confirmForgetBtn.addEventListener("click", () => doForgetDevice());
   }
+
+  // Wire up "scan anyway" button
+  $("#btn-confirm-scan")?.addEventListener("click", () => {
+    bootstrap.Modal.getInstance($("#scanWarningModal"))?.hide();
+    startScan();
+  });
 
   // Wire up adapter-switch confirmation button
   const confirmSwitchBtn = $("#btn-confirm-adapter-switch");

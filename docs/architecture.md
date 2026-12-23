@@ -68,7 +68,10 @@ ha-bluetooth-audio-manager/
 │       ├── events.py                    # EventBus + WebSocket pub/sub
 │       ├── log_handler.py              # Log streaming to UI
 │       └── static/                      # Frontend (HTML/JS/CSS + Swagger UI)
-├── tests/                               # Hardware-free test suite (Python)
+├── tests/                               # Hardware-free test suite
+│   ├── test_*.py                        # Python unit tests
+│   ├── js/                              # Frontend escaping tests (bare node)
+│   └── e2e/                             # Browser tests (Playwright, local only)
 ├── docker/                              # Container build
 │   ├── Dockerfile                       # Alpine 3.20 image
 │   ├── requirements.txt                 # Python dependencies
@@ -77,7 +80,7 @@ ha-bluetooth-audio-manager/
 ├── bluetooth_audio_manager_dev/         # HA add-on manifest (dev channel)
 ├── .github/workflows/
 │   ├── build.yaml                       # Multi-arch image build & publish
-│   ├── test.yaml                        # Unit tests
+│   ├── test.yaml                        # Unit tests + frontend escaping tests
 │   └── link-device-issues.yaml          # Issue automation
 └── docs/                                # Documentation
 ```
@@ -480,7 +483,7 @@ Events emitted:
 |-------|---------|---------|
 | `devices_changed` | Full device list | Any device state change |
 | `scan_started` | Duration | Discovery begins |
-| `scan_finished` | (empty or error) | Discovery ends |
+| `scan_finished` | `not_pairing` (names of speakers in range but not in pairing mode), error, or empty when pairing stopped the scan | Discovery ends |
 | `avrcp_event` | Address, property, value | Speaker button/volume |
 | `mpris_event` | Address, event type | Play/pause/stop commands |
 | `status` | Message string | Progress updates |
@@ -510,6 +513,20 @@ Plus a separate **API Reference** page (`docs.html`, served at `/api/docs`) — 
 
 **WebSocket reconnection:** On disconnect, shows a banner with elapsed time and attempts reconnection with randomized backoff (1–10 seconds).
 
+### Output escaping (security-relevant)
+
+The UI builds markup with template literals and assigns it to `innerHTML`. Device names and adapter aliases come from Bluetooth advertisements, so they are chosen by whoever is in radio range — every interpolation of device-derived data is an injection site. Three helpers cover the three contexts, and using the wrong one is a vulnerability rather than a style issue:
+
+| Helper | Use in | Notes |
+| ------ | ------ | ----- |
+| `escapeHtml()` | Text positions | Sets `textContent`, reads `innerHTML`. Escapes `&`, `<`, `>` — **not quotes**. Not safe in an attribute. |
+| `escapeAttr()` | Quoted attribute values | Also escapes `"` and `'`. |
+| `safeJsString()` | JS string literals inside an `onclick=` attribute | Escapes backslashes, quotes and HTML-significant characters; coerces non-strings. |
+
+Values interpolated as JS numbers or booleans are coerced (`Number()`, `!!`) rather than passed through.
+
+`tests/js/test_escaping.js` asserts these contracts in CI, and `tests/e2e/test_xss_browser.py` verifies them in a real browser locally. See [tests/README.md](../tests/README.md).
+
 ---
 
 ## Configuration System
@@ -535,12 +552,14 @@ The `bt_adapter` setting supports three formats:
 - `"AA:BB:CC:DD:EE:FF"` — Select by MAC address (current format)
 - `"hciN"` — Legacy format, auto-migrated to MAC on first read
 
+`last_adapter` holds the MAC used last time, so a swap is noticed in `"auto"` mode too. A missing or replaced adapter is held as `adapter_problem` on the manager, sent to the UI over the WebSocket, and pauses reconnection until the user selects an adapter or the original returns.
+
 ---
 
 ## CI/CD Pipeline
 
 **Files:** `.github/workflows/build.yaml` (image build & publish) and
-`.github/workflows/test.yaml` (unit tests)
+`.github/workflows/test.yaml` (unit tests + frontend escaping tests)
 
 See [docs/ci-workflow.md](ci-workflow.md) for detailed CI documentation, and
 [tests/README.md](../tests/README.md) for what the suite does and does not cover.

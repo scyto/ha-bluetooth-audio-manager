@@ -1,10 +1,12 @@
 ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.20
 FROM ${BUILD_FROM}
 
-# Pull bluez and mpd from Alpine edge (newer than base 3.20)
+# Pull bluez and mpd from a newer Alpine release than the 3.20 base. Pinned to a
+# release, not edge: edge is rolling, and its libxml2 soname bump made these
+# packages uninstallable alongside the base image's bind-libs.
 RUN apk add --no-cache \
-    --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main \
-    --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community \
+    --repository=https://dl-cdn.alpinelinux.org/alpine/v3.23/main \
+    --repository=https://dl-cdn.alpinelinux.org/alpine/v3.23/community \
     bluez \
     bluez-btmon \
     bluez-libs \
@@ -41,8 +43,10 @@ ENV PYTHONPATH="/usr/src"
 # Keep add-on in STARTUP state until the web server is listening.
 # The Supervisor only transitions to STARTED (showing "Open Web UI")
 # once Docker reports the container as healthy.
+# -q (must come first) skips ~/.curlrc. Looking for it reads /etc/passwd, which
+# AppArmor denies and the host logs, every 5 seconds (#313).
 HEALTHCHECK --interval=5s --timeout=2s --start-period=10s --retries=3 \
-  CMD curl -sf http://127.0.0.1:8099/api/health || exit 1
+  CMD curl -q -sf http://127.0.0.1:8099/api/health || exit 1
 
 ARG BUILD_ARCH
 ARG BUILD_DATE

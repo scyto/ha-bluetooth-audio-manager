@@ -240,10 +240,17 @@
 
   document.getElementById("copy").addEventListener("click", function () {
     var btn = this;
-    navigator.clipboard.writeText(out.textContent).then(function () {
-      btn.textContent = "Copied";
+    function show(text) {
+      btn.textContent = text;
       setTimeout(function () { btn.textContent = "Copy"; }, 1500);
-    });
+    }
+    // navigator.clipboard only exists on https, and HA is often opened over http
+    function fallback() {
+      getSelection().selectAllChildren(out);
+      show(document.execCommand("copy") ? "Copied" : "Press Ctrl/Cmd+C");
+    }
+    if (!navigator.clipboard) { fallback(); return; }
+    navigator.clipboard.writeText(out.textContent).then(function () { show("Copied"); }, fallback);
   });
 
   epSel.addEventListener("change", render);
