@@ -141,8 +141,6 @@ The answer was **no second toolchain** — the suite runs on bare `node` with no
 
 **Still open:** `profileLabels()` and the UUID→label mapping, the original subject of this item. Same harness, no new infrastructure needed.
 
-> Landed on `dev` after v2.1.0: an escaping test suite on bare `node` (no toolchain), added alongside an XSS fix. It ships to `main` with the next release.
-
 ---
 
 ## Explicitly out of scope
