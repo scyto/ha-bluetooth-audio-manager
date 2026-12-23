@@ -103,4 +103,10 @@ profile bluetooth_audio_manager flags=(attach_disconnected,mediate_deleted) {
   deny /dev/hci* rw,
   deny /sys/kernel/** rw,
   deny /proc/sys/** w,
+
+  # libpulse tries these on every connection and works without them. They were
+  # never allowed; an explicit deny also keeps them out of the host's audit log,
+  # which keep-alive would otherwise fill every 5 seconds (#313).
+  deny /etc/machine-id r,
+  deny /dev/shm/ r,
 }
