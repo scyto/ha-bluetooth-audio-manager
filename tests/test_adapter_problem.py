@@ -147,8 +147,30 @@ class SwapWhileStoppedTest(unittest.IsolatedAsyncioTestCase):
     async def test_chosen_adapter_absent_is_always_reported(self):
         m = build(address=NEW, bt_adapter=OLD)
         await self.check(m, paired_here=True)
-        self.assertEqual(m.adapter_problem["kind"], "changed")
+        self.assertEqual(m.adapter_problem["kind"], "fallback")
         self.assertFalse(m.adapter_unusable)  # speakers paired here still work
+        # The advice must not lead to Select, which clears those pairings.
+        self.assertIn("Always use this", m.adapter_problem["message"])
+        self.assertNotIn("pair your", m.adapter_problem["message"])
+
+        m._get_ha_bluetooth_macs = AsyncMock(return_value=set())
+        listing = [{"path": "/org/bluez/hci0", "address": NEW, "hw_model": "x",
+                    "modalias": "", "discovering": False}]
+        with patch("bt_audio_manager.manager.BluezAdapter.list_all",
+                   new=AsyncMock(return_value=listing)):
+            (entry,) = await m.list_adapters()
+        self.assertEqual((entry["selected"], entry["locked"]), (True, False))
+
+    async def test_chosen_adapter_absent_and_unpaired_still_asks_to_select(self):
+        m = build(address=NEW, bt_adapter=OLD)
+        await self.check(m)
+        self.assertEqual(m.adapter_problem["kind"], "changed")
+        self.assertFalse(m.is_adapter_in_use(NEW))
+        # Once a speaker is paired here, selecting would clear it again.
+        m._adapter_accepted_by_pairing()
+        self.assertEqual(m.adapter_problem["kind"], "fallback")
+        self.assertEqual(m.adapter_problem["expected"], OLD)
+        self.assertFalse(m.adapter_unusable)
 
     async def test_chosen_adapter_plugged_in_later_restarts(self):
         m = build(address=NEW, bt_adapter=OLD)

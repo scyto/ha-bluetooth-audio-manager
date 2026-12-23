@@ -240,6 +240,10 @@ the original adapter back in and the add-on restarts by itself, or use the
 error's **Bluetooth Adapters** button to select another one. Pairings belong to
 an adapter, so speakers must be paired again after changing it.
 
+If the selected adapter is missing but your speakers are already paired with
+another one, they keep working. Click **Always use this** on that adapter to
+keep it and clear the error; nothing is unpaired.
+
 ## Usage
 
 1. Open the add-on from the Home Assistant sidebar (**BT Audio**)

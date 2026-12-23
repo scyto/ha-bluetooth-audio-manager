@@ -190,6 +190,8 @@ def create_api_routes(
             manager.config.bt_adapter = adapter_name
             manager.config.last_adapter = ""  # the user chose; nothing to compare with
             manager.config.save_settings()
+            if not restart_required:
+                manager.adapter_locked_in()
 
             logger.info(
                 "Adapter selection changed to %s (restart required=%s, clean=%s)",

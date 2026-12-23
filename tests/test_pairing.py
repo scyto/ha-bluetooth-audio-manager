@@ -329,6 +329,17 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(m.config.bt_adapter, MAC)
         m.clear_all_devices.assert_not_awaited()
 
+    async def test_locking_in_a_fallback_clears_the_error_and_keeps_pairings(self):
+        m = build()
+        m.config.bt_adapter = SPK  # the selected adapter, now absent
+        m.clear_all_devices = AsyncMock()
+        m._set_adapter_problem("fallback", SPK, MAC)
+        _, body = await self._post(m, "/api/set-adapter", {"adapter": MAC})
+        self.assertFalse(body["restart_required"])
+        self.assertIsNone(m.adapter_problem)
+        self.assertEqual(events(m, "adapter_problem")[-1], {"problem": None})
+        m.clear_all_devices.assert_not_awaited()
+
     async def test_every_other_choice_still_restarts(self):
         for body in ({"adapter": "auto"}, {"adapter": SPK}, {"adapter": MAC, "clean": True}):
             m = build()

@@ -342,6 +342,14 @@ class BluetoothAudioManager:
                     "Bluetooth Adapters, select the adapter to use, then pair your "
                     "speakers again.",
                 ),
+                "fallback": (
+                    "Selected Bluetooth adapter not found",
+                    f"The adapter you selected ({expected or 'unknown'}) is not available, "
+                    f"so the app is using another one ({current or 'unknown'}). Your "
+                    "speakers are not affected. To keep using it, go to Settings > "
+                    "Bluetooth Adapters and click \"Always use this\". Otherwise, plug "
+                    "the selected one back in.",
+                ),
             }[kind]
             self._adapter_problem = {
                 "kind": kind, "expected": expected, "current": current,
@@ -405,7 +413,9 @@ class BluetoothAudioManager:
                     logger.debug("Could not check pairings on %s: %s", self._adapter_path, e)
             if cfg.bt_adapter_is_mac or not paired_here:
                 self._adapter_unpaired = not paired_here
-                self._set_adapter_problem("changed", expected, current)
+                self._set_adapter_problem(
+                    "fallback" if paired_here else "changed", expected, current,
+                )
                 return
         self._remember_adapter(current)
 
@@ -423,8 +433,13 @@ class BluetoothAudioManager:
         if not self._adapter_problem or self._adapter_lost:
             return
         self._adapter_unpaired = False
-        # An explicitly chosen adapter is still missing, so keep saying so.
-        if not self.config.bt_adapter_is_mac:
+        # An explicitly chosen adapter is still missing, so keep saying so, but
+        # no longer ask to select another one: that would clear the pairings.
+        if self.config.bt_adapter_is_mac:
+            self._set_adapter_problem(
+                "fallback", self._adapter_problem.get("expected"), self._adapter_address,
+            )
+        else:
             self._remember_adapter(self._adapter_address)
             self._set_adapter_problem(None)
 
@@ -1858,10 +1873,20 @@ class BluetoothAudioManager:
     def is_adapter_in_use(self, address: str) -> bool:
         """Whether *address* is the adapter we are running on without trouble."""
         return (
-            self._adapter_problem is None
+            self._adapter_works
             and self._adapter_address is not None
             and self._adapter_address == address.upper()
         )
+
+    @property
+    def _adapter_works(self) -> bool:
+        """True if our adapter is fine, even if it is not the one selected."""
+        return self._adapter_problem is None or self._adapter_problem["kind"] == "fallback"
+
+    def adapter_locked_in(self) -> None:
+        """The user chose the adapter in use, so nothing is wrong any more."""
+        if self._adapter_problem:
+            self._set_adapter_problem(None)
 
     async def list_adapters(self) -> list[dict]:
         """List all Bluetooth adapters on the system.
@@ -1917,7 +1942,7 @@ class BluetoothAudioManager:
             # path, and calling it "in use" would hide its Select button.
             a["selected"] = (
                 a["path"] == self._adapter_path
-                and self._adapter_problem is None
+                and self._adapter_works
                 and self._adapter_address in (None, a["address"].upper())
             )
             # Chosen by MAC, so it stays the choice whatever else is plugged in
