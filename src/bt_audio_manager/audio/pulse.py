@@ -116,6 +116,7 @@ class PulseAudioManager:
         self._spec_sink_index: dict[str, int] = {}  # sink name → index its spec was read for
         self._spec_failed_at: float | None = None
         self._reconnect_lock = asyncio.Lock()
+        self._suspended: set[str] = set()  # names of sinks suspend_sink() suspended
 
     @property
     def connected(self) -> bool:
@@ -198,6 +199,7 @@ class PulseAudioManager:
             self._spec_failed_at = None
             self._pin_history.clear()
             self._bound_streams.clear()
+            self._suspended.clear()
 
             for attempt in range(1, retries + 1):
                 try:
@@ -312,6 +314,7 @@ class PulseAudioManager:
                         elif event.facility == "sink_input" and event.t in ("new", "change"):
                             if event.t == "new":
                                 await self._normalize_new_mpd_stream(event.index)
+                            await self._wake_sink_for_stream(event.index)
                             # Moves show up as "change" — catch streams that
                             # PulseAudio moved onto another speaker (#318).
                             await self._pin_mpd_stream(event.index)
@@ -620,14 +623,26 @@ class PulseAudioManager:
         return None
 
     async def suspend_sink(self, sink_name: str) -> bool:
-        """Suspend a sink to release the A2DP transport."""
+        """Suspend a sink to release the A2DP transport.
+
+        PulseAudio does not end this when something plays, unlike its own
+        suspend-on-idle: see _wake_sink_for_stream().
+        """
         if not self._pulse:
             return False
         try:
             sinks = await self._pulse.sink_list()
             for sink in sinks:
                 if sink.name == sink_name:
+                    self._suspended.add(sink_name)
                     await self._pulse.sink_suspend(sink.index, suspend=True)
+                    # A stream that started just before sends no more events
+                    if any(
+                        i.sink == sink.index and not i.corked
+                        for i in await self._pulse.sink_input_list()
+                    ):
+                        await self.resume_sink(sink_name)
+                        return False
                     logger.info("Suspended PA sink: %s", sink_name)
                     return True
             logger.warning("Sink not found for suspend: %s", sink_name)
@@ -644,12 +659,31 @@ class PulseAudioManager:
             for sink in sinks:
                 if sink.name == sink_name:
                     await self._pulse.sink_suspend(sink.index, suspend=False)
+                    self._suspended.discard(sink_name)
                     logger.info("Resumed PA sink: %s", sink_name)
                     return True
             logger.warning("Sink not found for resume: %s", sink_name)
         except Exception as e:
             logger.warning("Failed to resume sink %s: %s", sink_name, e)
         return False
+
+    async def _wake_sink_for_stream(self, stream_index: int) -> None:
+        """Resume a sink we suspended once a stream wants to play on it."""
+        if not self._suspended or not self._pulse:
+            return
+        try:
+            stream = await self._pulse.sink_input_info(stream_index)
+            if stream.corked:  # paused
+                return
+            sink = await self._pulse.sink_info(stream.sink)
+        except Exception as e:
+            logger.debug("Could not look up stream %d: %s", stream_index, e)
+            return
+        await self.wake_sink(sink.name)
+
+    async def wake_sink(self, sink_name: str) -> bool:
+        """Resume a sink if it was suspend_sink() that suspended it."""
+        return sink_name in self._suspended and await self.resume_sink(sink_name)
 
     # -- Keep each MPD stream on its own speaker (#318) --------------------
     #

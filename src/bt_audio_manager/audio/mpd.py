@@ -12,6 +12,7 @@ import asyncio
 import logging
 import os
 import textwrap
+from collections.abc import Awaitable, Callable
 
 from mpd.asyncio import MPDClient
 
@@ -32,6 +33,7 @@ class MPDManager:
         speaker_name: str,
         password: str | None = None,
         log_level: str = "info",
+        wake_sink: Callable[[str], Awaitable[bool]] | None = None,
     ) -> None:
         self._address = address
         self._port = port
@@ -53,6 +55,8 @@ class MPDManager:
         self._connect_lock = asyncio.Lock()
         self._sink_name: str | None = None
         self._stderr_task: asyncio.Task | None = None
+        self._wake_sink = wake_sink  # ends a Power Save suspend of the given sink
+        self._wake_task: asyncio.Task | None = None
 
     # -- Lifecycle --
 
@@ -253,6 +257,35 @@ class MPDManager:
             text = line.decode(errors="replace").rstrip()
             if text:
                 logger.info("[mpd:%d] %s", self._port, text)
+            if text.endswith("(pulse): suspended") and (
+                self._wake_task is None or self._wake_task.done()
+            ):
+                self._wake_task = asyncio.create_task(self._wake_and_play())
+
+    async def _wake_and_play(self) -> None:
+        """Wake a speaker suspended by Power Save and play what MPD could not.
+
+        MPD refuses to play on a suspended sink: it pauses with an error and
+        does not try again.  A pause or stop by the user has no error, and is
+        left alone.
+
+        Not cancelled by stop(), which could interrupt a PulseAudio call.
+        """
+        if self._wake_sink and self._sink_name:
+            await self._wake_sink(self._sink_name)
+        retries = 5  # the Bluetooth link can take a moment to come back
+        for attempt in range(retries + 1):
+            await asyncio.sleep(1 if attempt else 0.2)
+            if not self._running:
+                return
+            status = await self.get_status()
+            if attempt == 0 and status.get("state") == "play":
+                continue  # logged, but not paused yet
+            if status.get("state") != "pause" or "error" not in status:
+                return
+            if attempt < retries:
+                await self.handle_command("Play", "")
+        logger.warning("MPD could not play on the suspended speaker (port %d)", self._port)
 
     # -- Client connection --
 
