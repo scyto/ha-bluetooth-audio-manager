@@ -15,7 +15,7 @@ openapi: 3.0.3
 
 info:
   title: Bluetooth Audio Manager API
-  version: "1.2"
+  version: "1.3"
   description: |
     REST API for managing Bluetooth A2DP audio devices — discovery, pairing,
     connection lifecycle, per-device audio settings, and diagnostics.
@@ -980,7 +980,25 @@ components:
         visible to BlueZ.
       properties:
         address: { type: string, example: "AA:BB:CC:DD:EE:FF" }
-        name: { type: string, example: Kitchen Speaker }
+        name:
+          type: string
+          example: Kitchen
+          description: >
+            Name to display: the user's `friendly_name` when set, otherwise
+            `bt_name`.
+        bt_name:
+          type: string
+          example: ES-BT17
+          description: >
+            Name the speaker reports over Bluetooth (or the one stored when it
+            was paired).
+        friendly_name:
+          type: string
+          example: Kitchen
+          description: >
+            The user's own name for this speaker; empty when none is set. Set
+            it with `PUT /api/devices/{address}/settings`. Stored per address,
+            so it survives Forget + re-pair; cleared by "Clear all devices".
         path:
           type: string
           description: BlueZ object path.
@@ -1106,6 +1124,14 @@ components:
         avrcp_enabled:
           type: boolean
           description: Route the speaker's transport buttons to MPD.
+        friendly_name:
+          type: string
+          maxLength: 64
+          description: >
+            Name shown instead of the Bluetooth name in the app, also used as
+            the MPD output name from the next MPD start. Surrounding
+            whitespace is dropped; an empty string clears it. Control
+            characters are rejected with 400.
 
     DeviceSettings:
       type: object
@@ -1120,6 +1146,9 @@ components:
         mpd_port: { type: integer, nullable: true }
         mpd_hw_volume: { type: integer }
         avrcp_enabled: { type: boolean }
+        friendly_name:
+          type: string
+          description: Present in the PUT response; empty when none is set.
 
     RuntimeSettings:
       type: object

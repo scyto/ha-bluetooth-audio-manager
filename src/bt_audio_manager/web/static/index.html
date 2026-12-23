@@ -335,6 +335,13 @@
           <h6 id="device-settings-name" class="fw-semibold mb-1"></h6>
           <p id="device-settings-address" class="font-monospace small text-muted mb-3"></p>
 
+          <!-- Friendly name -->
+          <div class="mb-3">
+            <label for="setting-friendly-name" class="form-label"><strong>Name</strong></label>
+            <input type="text" class="form-control" id="setting-friendly-name" maxlength="64" autocomplete="off">
+            <div class="form-text">Shown in this app instead of the Bluetooth name. Leave empty to use the Bluetooth name.</div>
+          </div>
+
           <!-- Audio Profile -->
           <div class="mb-3">
             <label for="setting-audio-profile" class="form-label"><strong>Audio Profile</strong></label>

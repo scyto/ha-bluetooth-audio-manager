@@ -158,6 +158,17 @@ Open a device's menu (**⋮**) and select **Settings** to configure per-device
 options. Settings are stored in `/config/paired_devices.json` (addon_config) and
 persist across restarts, HA backups, and add-on reinstalls.
 
+### Name
+
+Your own name for the speaker, for example *Kitchen*. The app shows it instead
+of the Bluetooth name, which stays visible on the card in smaller text. This
+helps when you have several identical speakers. Leave it empty to use the
+Bluetooth name.
+
+The name stays if you forget the speaker and pair it again. It is also used as
+the name of the MPD output, from the next time MPD starts. Entities in Home
+Assistant keep their names.
+
 ### When Idle
 
 Controls what happens when audio playback stops on a connected device.
