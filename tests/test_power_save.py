@@ -4,6 +4,7 @@ PulseAudio keeps a sink that a client suspended silent until a client resumes
 it, whatever plays on it.
 """
 
+import asyncio
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -86,6 +87,21 @@ class WakeTest(unittest.IsolatedAsyncioTestCase):
         with patch("bt_audio_manager.manager.PulseAudioManager", return_value=pulse):
             await m._connect_pulse()
         pulse.resume_sink.assert_awaited_once_with(SINK)
+
+    async def test_starting_does_not_wait_forever_for_a_hung_pulseaudio(self):
+        m = BluetoothAudioManager(AppConfig())
+        m.SINK_POLL_TIMEOUT = 0.01
+        dropped = asyncio.get_running_loop().create_future()
+
+        async def list_bt_sinks():
+            await dropped
+            return []
+
+        pulse = MagicMock(connect=AsyncMock(), start_event_monitor=AsyncMock(), list_bt_sinks=list_bt_sinks,
+                          drop_connection=MagicMock(side_effect=lambda: dropped.set_result(None)))
+        with patch("bt_audio_manager.manager.PulseAudioManager", return_value=pulse):
+            await asyncio.wait_for(m._connect_pulse(), 2)
+        pulse.drop_connection.assert_called_once()
 
 
 class MpdRetryTest(unittest.IsolatedAsyncioTestCase):

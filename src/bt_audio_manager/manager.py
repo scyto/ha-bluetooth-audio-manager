@@ -2273,7 +2273,7 @@ class BluetoothAudioManager:
         await pulse.start_event_monitor()
         self.pulse = pulse
         # Left suspended by Power Save if we were killed: nobody else ends that
-        for sink in await pulse.list_bt_sinks():
+        for sink in await self._poll_bt_sinks():
             if sink["state"] == "suspended":
                 await pulse.resume_sink(sink["name"])
 
