@@ -1237,6 +1237,47 @@ function toggleIdleModeOptions() {
   $("#idle-mode-help").textContent = helpTexts[mode] || "";
 }
 
+/**
+ * Copy text to the clipboard; resolves to whether it worked.
+ * navigator.clipboard only exists on https, and HA is often opened over http.
+ */
+async function copyText(text, near) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Next to the button, because an open modal takes the focus back from
+    // anything outside it, and only focused text is copied.
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.readOnly = true;
+    area.style.cssText = "position:fixed;opacity:0";
+    near.after(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { /* reported as not copied */ }
+    area.remove();
+    near.focus();
+    return ok;
+  }
+}
+
+async function copyMpdHostname(btn) {
+  // A space before the name makes HA's MPD setup fail with "Failed to connect"
+  const ok = await copyText($("#mpd-hostname").textContent.trim(), btn);
+  if (!ok) {
+    showToast("Could not copy. Click the hostname to select it, then copy it.", "warning");
+    return;
+  }
+  const icon = btn.querySelector("i");
+  icon.className = "fas fa-check";
+  btn.title = "Copied";
+  setTimeout(() => {
+    icon.className = "fas fa-copy";
+    btn.title = "Copy hostname";
+  }, 1500);
+}
+
 function toggleMpdConfigVisibility() {
   const enabled = $("#setting-mpd-enabled").checked;
   $("#mpd-config-group").style.display = enabled ? "" : "none";
