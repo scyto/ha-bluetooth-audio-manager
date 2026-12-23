@@ -405,6 +405,26 @@
 
           <hr class="my-3">
 
+          <!-- Volume lock -->
+          <div class="mb-3">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="setting-volume-lock" onchange="toggleVolumeLock()">
+              <label class="form-check-label" for="setting-volume-lock"><strong>Volume Lock</strong></label>
+            </div>
+            <div class="form-text">
+              Keep the speaker at a set volume. Players can still play more quietly.
+            </div>
+          </div>
+          <div id="volume-lock-options" style="display:none;">
+            <div class="mb-3">
+              <label for="setting-volume-lock-level" class="form-label">Speaker volume (%)</label>
+              <input type="number" class="form-control" id="setting-volume-lock-level" min="1" max="100" step="1">
+              <div class="form-text">Replaces MPD's Hardware Volume while the lock is on.</div>
+            </div>
+          </div>
+
+          <hr class="my-3">
+
           <!-- MPD Media Player Toggle -->
           <div class="mb-3">
             <div class="form-check form-switch">
