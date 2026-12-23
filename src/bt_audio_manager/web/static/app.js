@@ -191,7 +191,7 @@ function buildAdapterProblem(problem) {
       <strong>${escapeHtml(problem.title)}</strong>
       <div>${escapeHtml(problem.message)}</div>
     </div>
-    <button type="button" class="btn btn-sm btn-danger" onclick="openAdaptersModal()">
+    <button type="button" class="btn btn-sm btn-danger text-nowrap" onclick="openAdaptersModal()">
       <i class="fas fa-microchip me-1"></i>Bluetooth Adapters
     </button>
   `;
@@ -203,7 +203,7 @@ function setAdapterProblem(problem) {
   if (!problem || !container) return;
   const el = document.createElement("div");
   el.id = "adapter-problem";
-  el.className = "alert alert-danger d-flex flex-wrap align-items-center gap-2 mb-3";
+  el.className = "alert alert-danger d-flex flex-wrap flex-md-nowrap align-items-center gap-2 mb-3";
   el.setAttribute("role", "alert");
   el.innerHTML = buildAdapterProblem(problem);
   container.prepend(el);
