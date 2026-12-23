@@ -22,6 +22,7 @@ SAMPLE_RATE = 44100
 CHANNELS = 1
 STREAM_DURATION = 1.0  # seconds per burst
 STREAM_INTERVAL = 5.0  # seconds between bursts
+STREAM_TIMEOUT = 10.0  # seconds one burst may take if PulseAudio does not answer
 
 
 class KeepAliveService:
@@ -77,9 +78,13 @@ class KeepAliveService:
                     )
                     proc.stdin.write(pcm_data)
                     proc.stdin.close()
-                    await proc.wait()
+                    try:
+                        await asyncio.wait_for(proc.wait(), STREAM_TIMEOUT)
+                    finally:
+                        if proc.returncode is None:
+                            proc.kill()
                 except Exception as e:
-                    logger.debug("Keep-alive stream error: %s", e)
+                    logger.debug("Keep-alive stream error: %r", e)
 
             await asyncio.sleep(STREAM_INTERVAL)
 

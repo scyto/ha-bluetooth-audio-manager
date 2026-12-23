@@ -51,6 +51,34 @@ def _capture_stderr():
             logger.debug("libpulse stderr: %s", captured)
 
 
+PACTL_TIMEOUT = 10.0  # seconds one pactl call may take
+CONNECT_TIMEOUT = 10.0  # seconds one attempt to connect to PulseAudio may take
+
+
+async def run_pactl(*args: str) -> tuple[int | None, bytes, bytes]:
+    """Run ``pactl``; returns ``(returncode, stdout, stderr)``.
+
+    ``returncode`` is None if it was killed after PACTL_TIMEOUT: with a
+    PulseAudio that accepts connections but never answers, it would
+    otherwise block the caller for good.
+    """
+    proc = await asyncio.create_subprocess_exec(
+        "pactl", *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), PACTL_TIMEOUT)
+        return proc.returncode, stdout, stderr
+    except asyncio.TimeoutError:
+        logger.warning("pactl %s gave no answer in %d s", " ".join(args), PACTL_TIMEOUT)
+        return None, b"", b""
+    finally:
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+
+
 def sink_state_name(state) -> str:
     """Plain state name ("running", "idle", "suspended") of a pulsectl sink.
 
@@ -87,6 +115,23 @@ class PulseAudioManager:
         self._spec_cache: dict[str, dict] = {}
         self._spec_sink_index: dict[str, int] = {}  # sink name → index its spec was read for
         self._spec_failed_at: float | None = None
+        self._reconnect_lock = asyncio.Lock()
+
+    @property
+    def connected(self) -> bool:
+        """False once PulseAudio has exited; only reconnect() changes that."""
+        return self._pulse is not None and self._pulse.connected
+
+    def drop_connection(self) -> None:
+        """Close the main connection; calls waiting on it fail right away.
+
+        This is how to end a call that gets no answer.  Cancelling it would
+        free the callback that libpulse still runs if the answer comes late.
+        """
+        if self._pulse:
+            with contextlib.suppress(Exception):
+                self._pulse.close()
+            self._pulse = None
 
     async def connect(self) -> None:
         """Connect to the PulseAudio server.
@@ -96,8 +141,12 @@ class PulseAudioManager:
         # If PULSE_SERVER is set, try it directly
         if os.environ.get("PULSE_SERVER"):
             self._pulse = PulseAsync("bt-audio-manager")
-            with _capture_stderr():
-                await self._pulse.connect()
+            try:
+                with _capture_stderr():
+                    await self._pulse.connect(timeout=CONNECT_TIMEOUT)
+            except Exception:
+                self.drop_connection()
+                raise
             self._server = os.environ["PULSE_SERVER"]
             logger.info(
                 "Connected to PulseAudio via PULSE_SERVER=%s",
@@ -111,15 +160,13 @@ class PulseAudioManager:
                 os.environ["PULSE_SERVER"] = server
                 self._pulse = PulseAsync("bt-audio-manager")
                 with _capture_stderr():
-                    await self._pulse.connect()
+                    await self._pulse.connect(timeout=CONNECT_TIMEOUT)
                 self._server = server
                 logger.info("Connected to PulseAudio via %s", server)
                 return
             except Exception:
                 logger.debug("PulseAudio not available at %s", server)
-                if self._pulse:
-                    self._pulse.close()
-                    self._pulse = None
+                self.drop_connection()
 
         # None worked — clean up and raise
         os.environ.pop("PULSE_SERVER", None)
@@ -142,31 +189,32 @@ class PulseAudioManager:
         Closes the old connection and retries until PA is back.
         The event monitor is restarted automatically on success.
         """
-        if self._pulse:
-            try:
-                self._pulse.close()
-            except Exception:
-                pass
-            self._pulse = None
+        async with self._reconnect_lock:
+            if self.connected:
+                return  # another caller was faster
+            self.drop_connection()
+            # A restarted PulseAudio numbers sinks and streams from scratch
+            self._spec_sink_index.clear()
+            self._spec_failed_at = None
+            self._pin_history.clear()
+            self._bound_streams.clear()
 
-        for attempt in range(1, retries + 1):
-            try:
-                self._pulse = PulseAsync("bt-audio-manager")
-                await self._pulse.connect()
-                logger.info("Reconnected to PulseAudio (attempt %d)", attempt)
-                await self.start_event_monitor()
-                return
-            except Exception:
-                if self._pulse:
-                    try:
-                        self._pulse.close()
-                    except Exception:
-                        pass
-                    self._pulse = None
-                if attempt < retries:
-                    await asyncio.sleep(delay)
+            for attempt in range(1, retries + 1):
+                try:
+                    # No _capture_stderr(): the event monitor reconnects at the
+                    # same time, and two overlapping captures block each other.
+                    self._pulse = PulseAsync("bt-audio-manager")
+                    await self._pulse.connect(timeout=CONNECT_TIMEOUT)
+                    logger.info("Reconnected to PulseAudio (attempt %d)", attempt)
+                    await self.start_event_monitor()
+                    return
+                except Exception as e:
+                    logger.debug("PulseAudio reconnect failed: %r", e)
+                    self.drop_connection()
+                    if attempt < retries:
+                        await asyncio.sleep(delay)
 
-        raise ConnectionError("PulseAudio not reachable after audio restart")
+            raise ConnectionError("PulseAudio not reachable")
 
     def on_volume_change(self, callback) -> None:
         """Register a callback for Bluetooth sink volume changes.
@@ -224,9 +272,9 @@ class PulseAudioManager:
         while True:
             try:
                 _pe = PulseAsync("bt-audio-events")
-                with _capture_stderr():
-                    await _pe.connect()
                 try:
+                    with _capture_stderr():
+                        await _pe.connect(timeout=CONNECT_TIMEOUT)
                     retry_delay = 2  # reset on successful connection
                     logger.info("PA event subscription started (sink and sink-input events)")
                     async for event in _pe.subscribe_events("sink", "sink_input", "server"):
@@ -330,13 +378,8 @@ class PulseAudioManager:
         ``{"bluez_sink.XX.a2dp_sink": {"format": "s16le", "rate": 48000, "channels": 2}}``
         """
         try:
-            proc = await asyncio.create_subprocess_exec(
-                "pactl", "list", "sinks",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, _ = await proc.communicate()
-            if proc.returncode != 0:
+            returncode, stdout, _ = await run_pactl("list", "sinks")
+            if returncode != 0:
                 return {}
         except (FileNotFoundError, OSError) as exc:
             logger.debug("pactl not available: %s", exc)
@@ -804,13 +847,8 @@ class PulseAudioManager:
         """
         vol_str = f"{max(0, min(100, volume_pct))}%"
         try:
-            proc = await asyncio.create_subprocess_exec(
-                "pactl", "set-sink-volume", sink_name, vol_str,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            _, stderr = await proc.communicate()
-            if proc.returncode == 0:
+            returncode, _, stderr = await run_pactl("set-sink-volume", sink_name, vol_str)
+            if returncode == 0:
                 logger.info("PA sink volume set: %s → %s", sink_name, vol_str)
                 return True
             logger.warning(
