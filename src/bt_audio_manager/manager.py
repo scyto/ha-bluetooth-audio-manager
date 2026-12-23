@@ -1086,6 +1086,9 @@ class BluetoothAudioManager:
             self._cancel_pending_suspend(addr)
         for addr in list(self._auto_disconnect_tasks):
             self._cancel_auto_disconnect_timer(addr)
+        # Speakers suspended by Power Save would stay silent without us
+        for addr in list(self._suspended_sinks):
+            await self._stop_idle_handler(addr)
 
         # Stop reconnection service
         if self.reconnect_service:
@@ -2269,6 +2272,10 @@ class BluetoothAudioManager:
         pulse.on_stream_moved_back(self._on_mpd_stream_moved_back)
         await pulse.start_event_monitor()
         self.pulse = pulse
+        # Left suspended by Power Save if we were killed: nobody else ends that
+        for sink in await pulse.list_bt_sinks():
+            if sink["state"] == "suspended":
+                await pulse.resume_sink(sink["name"])
 
     async def _pulse_ready(self) -> bool:
         """Whether PulseAudio is usable; tries to (re)connect if not.
@@ -3520,8 +3527,7 @@ class BluetoothAudioManager:
         self._cancel_pending_suspend(addr)
         # Cancel auto-disconnect timer
         self._cancel_auto_disconnect_timer(addr)
-        # Resume sink if it was suspended (PA does this automatically on play,
-        # but track our state)
+        # PulseAudioManager resumed the sink if Power Save had suspended it
         self._suspended_sinks.discard(addr)
         if self.media_player:
             if self._is_avrcp_enabled(addr):
@@ -3840,6 +3846,7 @@ class BluetoothAudioManager:
             speaker_name=mpd_name,
             password=mpd_password,
             log_level=self.config.log_level,
+            wake_sink=self._wake_sink,
         )
         try:
             await mpd.start(sink_name)
@@ -3852,6 +3859,10 @@ class BluetoothAudioManager:
             await self._init_mpd_volume(address, mpd, sink_name)
         except Exception as e:
             logger.warning("MPD start failed for %s: %s", address, e)
+
+    async def _wake_sink(self, sink_name: str) -> bool:
+        """End a Power Save suspend for an MPD that wants to play."""
+        return self.pulse is not None and await self.pulse.wake_sink(sink_name)
 
     async def _init_mpd_volume(
         self, address: str, mpd: "MPDManager", sink_name: str

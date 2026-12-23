@@ -72,7 +72,8 @@ class PulseRecoveryTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_pulseaudio_missing_at_startup_is_connected_later(self):
         self.m.pulse, self.m._pulse_down = None, True
-        new = MagicMock(connect=AsyncMock(side_effect=ConnectionError), start_event_monitor=AsyncMock())
+        new = MagicMock(connect=AsyncMock(side_effect=ConnectionError), start_event_monitor=AsyncMock(),
+                        list_bt_sinks=AsyncMock(return_value=[]))
         with patch("bt_audio_manager.manager.PulseAudioManager", return_value=new):
             self.assertFalse(await self.m._pulse_ready())
             self.assertIsNone(self.m.pulse)
