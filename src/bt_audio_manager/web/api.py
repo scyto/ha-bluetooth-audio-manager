@@ -473,14 +473,15 @@ def create_api_routes(
                     return web.json_response(
                         {"error": "mpd_hw_volume must be an integer 1-100"}, status=400
                     )
+            if friendly_name is not None:
+                # First: the settings can (re)start MPD, which uses the name
+                await manager.set_friendly_name(address, friendly_name)
             if settings:
                 result = await manager.update_device_settings(address, settings)
                 if result is None:
                     return web.json_response(
                         {"error": f"Device {address} not found"}, status=404
                     )
-            if friendly_name is not None:
-                await manager.set_friendly_name(address, friendly_name)
             # Return current settings (includes auto-allocated port, etc.)
             current = dict(manager.store.get_device_settings(address))
             current["friendly_name"] = manager.store.get_friendly_name(address)

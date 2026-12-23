@@ -165,8 +165,9 @@ of the Bluetooth name, which stays visible on the card in smaller text. This
 helps when you have several identical speakers. Leave it empty to use the
 Bluetooth name.
 
-The name stays if you forget the speaker and pair it again. It is also used as
-the name of the MPD output, from the next time MPD starts. Entities in Home
+The name stays if you forget the speaker and pair it again, or switch to another
+adapter. It is also used as the name of the MPD output, from the next time MPD
+starts. Entities in Home
 Assistant keep their names.
 
 ### When Idle

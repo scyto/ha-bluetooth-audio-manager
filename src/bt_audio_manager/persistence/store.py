@@ -56,7 +56,8 @@ class PersistenceStore:
         self._path = Path(path)
         self._devices: list[dict] = []
         # Kept apart from the device records (keyed by address) so a name
-        # survives Forget + re-pair of the same speaker.
+        # survives Forget + re-pair of the same speaker, also when switching
+        # to another adapter clears all devices.
         self._friendly_names: dict[str, str] = {}
 
     async def load(self) -> None:
@@ -177,7 +178,6 @@ class PersistenceStore:
         """Remove all devices from the store."""
         count = len(self._devices)
         self._devices.clear()
-        self._friendly_names.clear()
         await self.save()
         logger.info("Cleared all %d device(s) from store", count)
 

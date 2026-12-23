@@ -998,7 +998,7 @@ components:
           description: >
             The user's own name for this speaker; empty when none is set. Set
             it with `PUT /api/devices/{address}/settings`. Stored per address,
-            so it survives Forget + re-pair; cleared by "Clear all devices".
+            so it survives Forget + re-pair.
         path:
           type: string
           description: BlueZ object path.

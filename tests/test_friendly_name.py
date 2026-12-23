@@ -74,10 +74,10 @@ class StoreFriendlyNameTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.get_device(A)["name"], "ES-BT17 v2")
         self.assertEqual(self.store.get_friendly_name(A), "UKW 87.5")
 
-    async def test_clear_all_drops_names(self):
+    async def test_clearing_all_devices_for_a_new_adapter_keeps_names(self):
         await self.store.set_friendly_name(A, "UKW 87.5")
         await self.store.clear_all()
-        self.assertEqual((await self.reload()).get_friendly_name(A), "")
+        self.assertEqual((await self.reload()).get_friendly_name(A), "UKW 87.5")
 
     async def test_unusable_entries_in_file_are_skipped(self):
         self.path.write_text(json.dumps({
@@ -134,6 +134,9 @@ class FriendlyNameApiTest(AioHTTPTestCase):
         resp = await self.put({"friendly_name": "UKW 87.5", "avrcp_enabled": True})
         self.assertEqual(resp.status, 200)
         self.manager.update_device_settings.assert_awaited_once_with(A, {"avrcp_enabled": True})
+        # The name first: the settings can restart MPD, which uses it
+        names = [c[0] for c in self.manager.mock_calls]
+        self.assertLess(names.index("set_friendly_name"), names.index("update_device_settings"))
         self.manager.set_friendly_name.assert_awaited_once_with(A, "UKW 87.5")
 
     async def test_empty_string_clears(self):
