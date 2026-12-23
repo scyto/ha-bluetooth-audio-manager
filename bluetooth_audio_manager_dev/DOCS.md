@@ -193,10 +193,9 @@ when MPD starts. MPD's software volume then acts as the single volume knob — s
 | **TTS with volume preset** | Automation sets volume then speaks → plays at that level |
 
 To add the speaker to HA: install the **MPD** integration and point it at
-the port shown in the device settings (e.g. port 6600). The hostname and
-password status are displayed in **Settings > App Settings** under
-"MPD Connection Info". Use that hostname when configuring the MPD integration
-in HA.
+the hostname and port shown under **MPD Media Player** in the device's settings
+modal (e.g. port 6600). Use the copy button next to the hostname: a space before
+or after it makes HA report "Failed to connect".
 
 ### Media Buttons (AVRCP)
 
