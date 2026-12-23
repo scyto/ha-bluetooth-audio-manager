@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from bt_audio_manager.audio.pulse import PulseAudioManager
+from bt_audio_manager.audio.pulse import PA_SINK_FLAT_VOLUME, PulseAudioManager
 
 
 class FakePulse:
@@ -23,7 +23,7 @@ class FakePulse:
 
 class TestMpdStreamNormalization(unittest.IsolatedAsyncioTestCase):
     async def test_normalizes_exact_new_mpd_stream_when_another_mpd_stream_exists(self):
-        sink = SimpleNamespace(index=7, name="bluez_sink.6C_0D_C4_30_50_F6.a2dp_sink")
+        sink = SimpleNamespace(index=7, name="bluez_sink.6C_0D_C4_30_50_F6.a2dp_sink", flags=0)
         old_mpd_stream = SimpleNamespace(
             index=101,
             sink=7,
@@ -47,6 +47,20 @@ class TestMpdStreamNormalization(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(updated)
         self.assertEqual(pulse._pulse.volume_calls, [(new_mpd_stream.index, 1.0)])
+
+    async def test_does_not_raise_the_speaker_with_flat_volumes(self):
+        """There, a stream at 100 % would set the speaker to 100 % as well."""
+        sink = SimpleNamespace(
+            index=7, name="bluez_sink.6C_0D_C4_30_50_F6.a2dp_sink",
+            flags=PA_SINK_FLAT_VOLUME | 0x20, volume=SimpleNamespace(value_flat=0.4),
+        )
+        stream = SimpleNamespace(index=102, sink=7, proplist={
+            "application.name": "Music Player Daemon", "application.process.binary": "mpd"})
+        pulse = PulseAudioManager()
+        pulse._pulse = FakePulse([sink], [stream], stream)
+
+        self.assertTrue(await pulse._normalize_new_mpd_stream(102))
+        self.assertEqual(pulse._pulse.volume_calls, [(102, 0.4)])
 
     async def test_skips_mpd_stream_on_non_bluetooth_sink(self):
         sink = SimpleNamespace(index=7, name="alsa_output.pci-0000_00_1f.3.analog-stereo")
