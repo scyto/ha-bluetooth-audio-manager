@@ -51,6 +51,10 @@ class AdapterNotPoweredError(Exception):
     """Raised when the Bluetooth adapter is not powered on."""
 
 
+class SpeakerAdapterError(Exception):
+    """A speaker cannot use the adapter it should; the message is for the user."""
+
+
 # "LE-Bose Micro SoundLink", "LE_WH-1000XM4": the LE side of a dual-mode speaker
 _LE_NAME_RE = re.compile(r"^LE[-_]\s*(\S.*)$")
 

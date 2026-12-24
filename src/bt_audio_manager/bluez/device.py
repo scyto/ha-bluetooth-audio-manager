@@ -237,6 +237,15 @@ class BluezDevice:
         )
         logger.info("Device %s trusted=%s", self._address, trusted)
 
+    async def set_blocked(self, blocked: bool) -> None:
+        """Block the device (drops its link, refuses new ones) or unblock it."""
+        from dbus_next import Variant
+
+        await self._properties_iface.call_set(
+            DEVICE_INTERFACE, "Blocked", Variant("b", blocked)
+        )
+        logger.info("Device %s blocked=%s", self._path, blocked)
+
     async def connect(self) -> None:
         """Connect to the device (all profiles including A2DP)."""
         logger.info("Connecting to %s...", self._address)

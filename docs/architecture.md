@@ -574,6 +574,8 @@ The `bt_adapter` setting supports three formats:
 
 `last_adapter` holds the MAC used last time, so a swap is noticed in `"auto"` mode too. A missing or replaced adapter is held as `adapter_problem` on the manager, sent to the UI over the WebSocket, and pauses reconnection until the user selects an adapter or the original returns.
 
+**Additional adapters:** `bt_adapter` is the main adapter. A speaker paired through `POST /api/pair` with an `adapter` keeps that adapter's MAC in its `adapter` setting. The manager sets those adapters up at startup (`_use_adapter()`), and everything tied to a speaker asks `_adapter_path_for(address)`. If an additional adapter goes away, only its speakers are dropped; they are set up again when it returns, without an app restart. No speaker with an `adapter` means none of this runs. The first move turns `"auto"` into the MAC in use, because the automatic choice goes by the number of paired speakers and could swap the adapters.
+
 ---
 
 ## CI/CD Pipeline

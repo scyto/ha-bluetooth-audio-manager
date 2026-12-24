@@ -59,6 +59,7 @@ def build():
     m._adapter_path, m._adapter_address = "/org/bluez/hci0", MAC
     m._adapter_lost = m._adapter_unpaired = False
     m._adapter_problem = None
+    m._extra_adapters = {}
     m._scanning, m._scan_task, m._scan_resume = False, None, []
     m._scan_debounce_handle = None
     m._mpd_instances, m.managed_devices, m._connecting = {}, {}, set()

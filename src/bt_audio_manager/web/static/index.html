@@ -188,7 +188,7 @@
             Leave the adapter unconfigured in HA &mdash; this app will manage it directly.
           </div>
           <p class="text-muted">
-            Only one adapter can be active at a time. Select which Bluetooth adapter to use. Changing the adapter requires an app restart. All existing devices will be unpaired and need to be re-paired with the new adapter.
+            Select which Bluetooth adapter to use. Changing the adapter requires an app restart. All existing devices will be unpaired and need to be re-paired with the new adapter. To use another adapter as well, move a speaker to it in that speaker's settings.
           </p>
           <div id="adapters-container">
             <div class="text-center py-4">
@@ -375,6 +375,16 @@
             <label for="setting-friendly-name" class="form-label"><strong>Name</strong></label>
             <input type="text" class="form-control" id="setting-friendly-name" maxlength="64" autocomplete="off">
             <div class="form-text">Shown in this app instead of the Bluetooth name. Leave empty to use the Bluetooth name. Players in Home Assistant are renamed there.</div>
+          </div>
+
+          <!-- Bluetooth adapter: only shown when there is more than one -->
+          <div class="mb-3" id="adapter-choice" style="display: none;">
+            <label for="setting-adapter" class="form-label"><strong>Bluetooth Adapter</strong></label>
+            <div class="input-group">
+              <select class="form-select" id="setting-adapter" onchange="updateMoveButton()"></select>
+              <button type="button" class="btn btn-outline-primary" id="btnMoveSpeaker" onclick="moveSpeaker()">Move</button>
+            </div>
+            <div class="form-text">To move this speaker, put it in pairing mode, select the adapter and click Move. It is paired again there and keeps its settings.</div>
           </div>
 
           <!-- Audio Profile -->

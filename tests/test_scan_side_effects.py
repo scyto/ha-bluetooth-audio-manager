@@ -110,6 +110,7 @@ class RssiBurstTest(unittest.IsolatedAsyncioTestCase):
         manager._running_sinks = set(running_sinks)
         manager._poll_running_sinks = set()
         manager._device_connect_time = {A: 1.0}
+        manager._extra_adapters, manager.store = {}, None
         manager.adapter = MagicMock()
         manager.adapter.start_rssi_refresh = AsyncMock()
         manager.adapter.stop_rssi_refresh = AsyncMock()
