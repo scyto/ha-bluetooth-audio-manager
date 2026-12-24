@@ -349,17 +349,12 @@ h1, h2, h3, h4, h5, h6 {
   transition: opacity 0.6s ease;
 }
 
-/* Not connected: everything steps back except the badge saying why.
-   Connect and the menu stay usable and come back on hover or focus. */
+/* Not connected: everything steps back except the badge saying why, the
+   menu and the Connect button, which still work. */
 .device-card.device-dimmed .card-title,
-.device-card.device-dimmed .card-body > :not(.device-slot-header) {
+.device-card.device-dimmed .card-body > :not(.device-slot-header, .device-actions) {
   opacity: 0.45;
   transition: opacity var(--transition-base);
-}
-
-.device-card.device-dimmed .device-actions:hover,
-.device-card.device-dimmed .device-actions:focus-within {
-  opacity: 1;
 }
 
 .device-group-heading {
