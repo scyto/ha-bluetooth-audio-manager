@@ -121,7 +121,8 @@ class BluetoothAudioManager:
         self._poll_running_sinks: set[str] = set()
         self._pulse_down: bool = False  # PulseAudio lost, or not there yet at startup
         self._last_signaled_volume: dict[str, int] = {}  # addr → raw 0-127
-        self._last_pa_volume: dict[str, int] = {}  # addr → last PA vol% synced to MPD
+        self._last_pa_volume: dict[str, int] = {}  # addr → last PA vol% seen by the MPD sync
+        self._hw_volume_set_at: dict[str, float] = {}  # addr → monotonic time the app set it for MPD
         self._volume_lock_busy: dict[str, int | None] = {}  # addr being set → last vol% reported meanwhile
         self._volume_lock_set_at: dict[str, float] = {}  # addr → monotonic time of that
         self._volume_lock_reply: dict[str, tuple[int, float]] = {}  # addr → (vol% it became, set_at)
@@ -755,7 +756,11 @@ class BluetoothAudioManager:
                             self.event_bus.emit("avrcp_event", entry)
                             # Sync volume to the device's MPD instance
                             mpd = self._mpd_instances.get(transport_addr)
-                            if mpd and mpd.is_running and self._volume_lock(transport_addr) is None:
+                            if (
+                                mpd and mpd.is_running
+                                and self._volume_lock(transport_addr) is None
+                                and not self._hw_volume_just_set(transport_addr)
+                            ):
                                 self._fire_and_forget(mpd.set_volume(vol_pct))
                         if "State" in changed:
                             state = changed["State"].value
@@ -3513,7 +3518,18 @@ class BluetoothAudioManager:
             mpd = self._mpd_instances.get(addr)
             if mpd and mpd.is_running and self._last_pa_volume.get(addr) != volume:
                 self._last_pa_volume[addr] = volume
-                self._fire_and_forget(mpd.set_volume(volume))
+                if not self._hw_volume_just_set(addr):
+                    self._fire_and_forget(mpd.set_volume(volume))
+
+    HW_VOLUME_SETTLE = 1.0  # seconds a speaker may take to report the volume it was set to
+
+    def _hw_volume_just_set(self, address: str) -> bool:
+        """Whether a volume report is the echo of the app's own change.
+
+        Copying that to MPD would turn the sound down twice.
+        """
+        set_at = self._hw_volume_set_at.get(address, float("-inf"))
+        return time.monotonic() - set_at < self.HW_VOLUME_SETTLE
 
     # -- Volume lock --
     #
@@ -3963,8 +3979,6 @@ class BluetoothAudioManager:
             # Tell speaker we're Playing so it enables AVRCP volume buttons
             if self.media_player and self._is_avrcp_enabled(address):
                 self.media_player.set_playback_status("Playing")
-            # Sync volume: set hardware to 100% so MPD is the single volume
-            # control, or sync MPD to hardware if a stream is active.
             await self._init_mpd_volume(address, mpd, sink_name)
         except Exception as e:
             logger.warning("MPD start failed for %s: %s", address, e)
@@ -3980,8 +3994,9 @@ class BluetoothAudioManager:
 
         Makes MPD the single volume control — HA automations can then
         reliably set volume via ``media_player.volume_set`` before TTS.
-        If a stream IS active (e.g. add-on restarted mid-playback), sync
-        MPD volume to the current hardware level instead.
+        If a stream IS active (another player), the speaker is left alone.
+        MPD itself starts at 100% either way: its volume comes on top of the
+        speaker's.
         """
         if not self.pulse:
             return
@@ -3997,17 +4012,20 @@ class BluetoothAudioManager:
             current_vol, state = vol_state
             if state != "running":
                 # No active stream — safe to set hardware to configured level
+                self._last_pa_volume[address] = hw_vol
+                self._hw_volume_set_at[address] = time.monotonic()
                 await self.pulse.set_sink_volume(sink_name, hw_vol)
+                self._hw_volume_set_at[address] = time.monotonic()
                 logger.info(
                     "Hardware volume set to %d%% for %s (was %d%%, state=%s)",
                     hw_vol, address, current_vol, state,
                 )
             else:
-                # Stream active — sync MPD to current hardware volume
-                await mpd.set_volume(current_vol)
+                # Known already, so the next event does not copy it to MPD
+                self._last_pa_volume[address] = current_vol
                 logger.info(
-                    "MPD initial volume synced to hardware: %d%% for %s",
-                    current_vol, address,
+                    "Hardware volume of %s left at %d%%: something is playing",
+                    address, current_vol,
                 )
         except Exception as e:
             logger.debug("MPD volume init for %s failed: %s", address, e)

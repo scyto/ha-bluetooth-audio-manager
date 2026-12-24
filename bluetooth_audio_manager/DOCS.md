@@ -167,8 +167,8 @@ Bluetooth name.
 
 The name stays if you forget the speaker and pair it again, or switch to another
 adapter. It is also used as the name of the MPD output, from the next time MPD
-starts. Entities in Home
-Assistant keep their names.
+starts. Players in Home Assistant keep their names; rename those in Home
+Assistant.
 
 ### When Idle
 
@@ -195,10 +195,13 @@ within a second. While it's on:
 - Players can still play more quietly than the lock with their own volume, for
   example MPD's in Home Assistant. They can't go above it.
 - The speaker's buttons no longer change MPD's volume.
-- MPD's **Hardware Volume** isn't used.
+- MPD's **Starting Volume** isn't used.
 
 Some speakers only have a few volume steps. The app then accepts the step
 closest to your setting.
+
+Some speakers don't report their own volume over Bluetooth, and their buttons
+change it without the app noticing. The lock can't undo that.
 
 ### MPD Media Player
 
@@ -211,16 +214,20 @@ Enable MPD in the device's settings modal and toggle **MPD Media Player**.
 A TCP port from the 6600–6609 pool is assigned automatically, or you can pick
 one manually.
 
-**Hardware Volume** (1–100%, default 100%) controls the speaker's volume level
-when MPD starts. MPD's software volume then acts as the single volume knob — so
-`media_player.volume_set 0.5` in an automation means 50% perceived loudness.
+**Starting Volume** (1–100%, default 100%) is the volume the speaker is set to
+when MPD starts. The app's card shows it. MPD's own volume, the slider in Home
+Assistant, starts at 100% and works below it: at 100% you hear the full Starting
+Volume. Moving the slider doesn't change the percentage on the card.
+
+On speakers that don't share their volume over Bluetooth, Starting Volume lowers
+the signal sent to the speaker, and the speaker's own volume stays as it is.
 
 | Scenario | Behavior |
 | -------- | -------- |
-| **MPD starts, no audio playing** | Speaker hardware set to configured %, MPD becomes the single volume knob |
-| **MPD starts, audio already playing** | Hardware left alone, MPD synced to current hardware level |
+| **MPD starts, no audio playing** | Speaker set to Starting Volume, MPD at 100% |
+| **MPD starts, audio already playing** | Speaker left alone, MPD at 100% |
 | **Speaker button press** | Hardware volume change is synced to MPD → HA entity updates |
-| **HA automation** `media_player.volume_set` | MPD software volume changes → effective output = that % |
+| **HA automation** `media_player.volume_set` | MPD volume changes, below the speaker's volume |
 | **TTS with volume preset** | Automation sets volume then speaks → plays at that level |
 
 To add the speaker to HA: install the **MPD** integration and point it at
