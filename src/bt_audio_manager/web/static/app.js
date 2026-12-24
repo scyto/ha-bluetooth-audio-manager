@@ -434,10 +434,13 @@ function isKnownDevice(d) {
 function buildDeviceCard(d) {
   // --- Status badge ---
   const isOff = !!d.unreachable && !d.connected && isKnownDevice(d);
+  // A copy on another adapter keeps "Paired": it is not ours to connect
+  const isDisconnected = !!d.paired && !d.connected && !isOff && !d.other_adapter;
+  const isDimmed = isOff || isDisconnected;
   const badgeClass = d.connected
     ? "badge-connected"
-    : isOff
-      ? "badge-off"
+    : isDimmed
+      ? "badge-inactive"
       : d.paired
         ? "badge-paired"
         : "badge-discovered";
@@ -445,9 +448,11 @@ function buildDeviceCard(d) {
     ? "Connected"
     : isOff
       ? "Off / out of range"
-      : d.paired
-        ? "Paired"
-        : "Discovered";
+      : isDisconnected
+        ? "Disconnected"
+        : d.paired
+          ? "Paired"
+          : "Discovered";
   const safeAdapter = safeJsString(d.adapter || "");
 
   // --- Kebab menu (paired/stored only) ---
@@ -587,7 +592,7 @@ function buildDeviceCard(d) {
     `;
   }
 
-  const staleClass = d._stale ? " device-stale" : isOff ? " device-off" : "";
+  const staleClass = d._stale ? " device-stale" : isDimmed ? " device-dimmed" : "";
 
   // A friendly name replaces d.name; keep the speaker's own Bluetooth name
   // visible (meta line + tooltip) so it can still be matched to the device.

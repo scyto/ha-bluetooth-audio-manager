@@ -168,11 +168,14 @@ check(buildDeviceCard({ ...speaker, adapter: "", paired: true, stored: true })
 // -- Speakers that are off, and card order --------------------------------------
 
 const off = buildDeviceCard({ ...speaker, paired: true, stored: true, unreachable: true });
-check(off.includes("device-off") && off.includes("Off / out of range"), "speaker that is off is dimmed and says so");
+check(off.includes("device-dimmed") && off.includes("Off / out of range"), "speaker that is off is dimmed and says so");
 check(off.includes("connectDevice("), "speaker that is off can still be connected");
-check(!buildDeviceCard({ ...speaker, paired: true, stored: true }).includes("device-off"),
-      "speaker that is only disconnected is not dimmed");
-check(!buildDeviceCard({ ...speaker, paired: true, connected: true, unreachable: true }).includes("device-off"),
+const idle = buildDeviceCard({ ...speaker, paired: true, stored: true });
+check(idle.includes("device-dimmed") && idle.includes(">Disconnected<") && !idle.includes("Off /"),
+      "disconnected speaker is dimmed and not called off");
+check(!other.includes("device-dimmed") && other.includes(">Paired<"),
+      "speaker paired only on another adapter still reads Paired");
+check(!buildDeviceCard({ ...speaker, paired: true, connected: true, unreachable: true }).includes("device-dimmed"),
       "connected speaker is never dimmed");
 
 const known = { paired: true, stored: true };

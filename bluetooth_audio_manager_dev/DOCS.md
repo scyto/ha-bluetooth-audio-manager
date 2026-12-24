@@ -70,11 +70,12 @@ listed below them under *Nearby*.
 **Device cards** show:
 
 - **Device name** and **MAC address**
-- **Status badge** — color-coded: green *Connected*, orange *Paired*,
-  gray *Discovered*, gray *Off / out of range* on a dimmed card. A speaker
-  counts as off when it ends the connection itself, the connection times out,
-  or it doesn't answer. It is noticed again when it connects or a scan hears
-  it. After an add-on restart it reads *Paired* until the add-on knows more
+- **Status badge** — green *Connected*, gray *Discovered*, orange *Paired* for
+  a speaker paired only on another adapter. A paired speaker that isn't
+  connected has a dimmed card reading *Disconnected* or *Off / out of range*.
+  It counts as off when it ends the connection itself, the connection times
+  out, or it doesn't answer, until it connects or a scan hears it. After an
+  add-on restart it reads *Disconnected* until the add-on knows more
 - **Capability badges** (connected devices) — BR/EDR, A2DP, HFP, AVRCP
   with checkmarks (e.g. "A2DP ✓") for active profiles
 - **Signal strength** (connected devices) — RSSI in dBm with a color-coded
