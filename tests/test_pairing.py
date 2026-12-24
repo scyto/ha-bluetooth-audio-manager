@@ -42,6 +42,7 @@ def wrapper(path):
 def build():
     m = BluetoothAudioManager.__new__(BluetoothAudioManager)
     m._unreachable = set()
+    m._scan_found = set()
     m.config = AppConfig()
     m.config.save_settings = MagicMock()
     m.bus = MagicMock()
@@ -310,6 +311,47 @@ class ListingTest(unittest.IsolatedAsyncioTestCase):
     async def test_unpaired_speaker_seen_by_another_adapter_is_hidden(self):
         (d,) = await self._list(("hci1", False, False))
         self.assertEqual(d["adapter"], "")  # only the stored entry remains
+
+    async def test_only_a_user_scan_adds_nearby_speakers(self):
+        """The background signal scan must not make strangers come and go."""
+        m = build()
+        m.store.get_device.return_value = None
+        m.store.get_friendly_name.return_value = ""
+
+        def heard(*names, **state):
+            m.adapter.get_audio_devices = AsyncMock(return_value=[
+                {"address": n, "name": n, "adapter": "hci0", "paired": False, "connected": False,
+                 "rssi": None, "uuids": [], **state} for n in names])
+
+        async def shown():
+            return [d["name"] for d in await m.get_all_devices()]
+
+        heard("TV")
+        self.assertEqual(await shown(), [])
+        m._scanning = True
+        self.assertEqual(await shown(), ["TV"])
+        m._scanning = False
+        heard("TV", "Phone")
+        self.assertEqual(await shown(), ["TV"])  # stays, and Phone is not added
+        # One found by its device class must not drop out right after the scan
+        self.assertTrue(m.adapter.get_audio_devices.await_args.kwargs["cod_fallback"])
+        heard()
+        self.assertEqual(await shown(), [])
+        heard("TV")
+        self.assertEqual(await shown(), [])  # gone until the next scan
+        heard("TV", paired=True)
+        self.assertEqual(await shown(), ["TV"])
+        heard("TV", connected=True)
+        self.assertEqual(await shown(), ["TV"])
+
+    async def test_a_new_scan_starts_with_an_empty_list(self):
+        m = build()
+        m._require_usable_adapter = MagicMock()
+        m._run_scan = AsyncMock()
+        m._scan_found = {"TV"}
+        await m.scan_devices(5)
+        self.assertEqual(m._scan_found, set())
+        await m._scan_task
 
 
 class ApiTest(unittest.IsolatedAsyncioTestCase):
