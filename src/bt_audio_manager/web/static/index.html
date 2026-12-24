@@ -276,7 +276,22 @@
             <label for="setting-scan-duration" class="form-label">Scan Duration (seconds)</label>
             <input type="number" class="form-control" id="setting-scan-duration" min="5" max="120" step="1">
             <div class="form-text">
-              How long to scan for discoverable Bluetooth audio devices (5&ndash;60).
+              How long to scan for discoverable Bluetooth audio devices (5&ndash;120).
+            </div>
+          </div>
+
+          <!-- Signal scan during playback -->
+          <div class="mb-3">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="setting-scan-while-playing">
+              <label class="form-check-label" for="setting-scan-while-playing">
+                <strong>Scan while audio plays</strong>
+              </label>
+            </div>
+            <div class="form-text">
+              Signal strength is read with a 5-second scan once a minute. By default it
+              pauses while a Bluetooth speaker plays, because it can cause short dropouts.
+              Turn this on to keep scanning during playback.
             </div>
           </div>
 

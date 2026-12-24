@@ -26,6 +26,7 @@ _SETTINGS_KEYS = {
     "reconnect_interval_seconds",
     "reconnect_max_backoff_seconds",
     "scan_duration_seconds",
+    "scan_while_playing",
 }
 
 
@@ -43,6 +44,7 @@ class AppConfig:
     reconnect_interval_seconds: int = 30
     reconnect_max_backoff_seconds: int = 300
     scan_duration_seconds: int = 30
+    scan_while_playing: bool = False  # signal scan during playback (#319)
 
     @property
     def bt_adapter_is_mac(self) -> bool:
@@ -62,6 +64,7 @@ class AppConfig:
             "reconnect_interval_seconds": self.reconnect_interval_seconds,
             "reconnect_max_backoff_seconds": self.reconnect_max_backoff_seconds,
             "scan_duration_seconds": self.scan_duration_seconds,
+            "scan_while_playing": self.scan_while_playing,
         }
 
     def save_settings(self) -> None:
@@ -107,6 +110,7 @@ class AppConfig:
                 config.reconnect_interval_seconds = settings.get("reconnect_interval_seconds", 30)
                 config.reconnect_max_backoff_seconds = settings.get("reconnect_max_backoff_seconds", 300)
                 config.scan_duration_seconds = settings.get("scan_duration_seconds", 30)
+                config.scan_while_playing = settings.get("scan_while_playing", False)
                 logger.info("Loaded settings from %s", SETTINGS_PATH)
                 return config
             except (json.JSONDecodeError, KeyError) as e:

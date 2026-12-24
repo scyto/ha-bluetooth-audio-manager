@@ -38,6 +38,19 @@ def _dbus_val(variant, default=None):
     return variant.value if hasattr(variant, "value") else variant
 
 
+# How BlueZ ends a connect to a speaker that does not answer.  With a paired
+# dual-mode speaker it tries LE after the page timeout, so what comes back is
+# the LE error (seen with a Bose that was switched off).
+_NO_ANSWER_ERRORS = (
+    "br-connection-page-timeout",
+    "br-connection-timeout",
+    "le-connection-abort-by-local",
+    "le-connection-timeout",
+    "Page Timeout",
+    "Host is down",
+)
+
+
 def classify_signal(rssi: int | None) -> str | None:
     """Classify RSSI (dBm) into a signal quality label."""
     if rssi is None:
@@ -125,6 +138,7 @@ class BluetoothAudioManager:
         self._hw_volume_set_at: dict[str, float] = {}  # addr → monotonic time the app set it for MPD
         self._device_connect_time: dict[str, float] = {}  # addr → time.time()
         self._connecting: set[str] = set()  # addrs with connection in progress
+        self._unreachable: set[str] = set()  # addrs that dropped the link or did not answer
         self._suppress_reconnect: set[str] = set()  # addresses with user-initiated disconnect
         self._suppress_reconnect_at: dict[str, float] = {}  # addr → monotonic time flag was set
         self._a2dp_attempts: dict[str, int] = {}  # addr → consecutive A2DP activation failures
@@ -773,6 +787,8 @@ class BluetoothAudioManager:
                         "BlueZ signal: %s.%s path=%s",
                         msg.interface, msg.member, msg.path,
                     )
+                    if msg.interface == "org.bluez.Device1" and msg.member == "Disconnected":
+                        self._on_disconnect_reason(msg.path, msg.body)
             return False  # don't consume
         self.bus.add_message_handler(_dbus_msg_handler)
 
@@ -1523,7 +1539,12 @@ class BluetoothAudioManager:
 
             if already_connected:
                 logger.info("Device %s already connected, calling connect() to ensure A2DP profiles", address)
-            await device.connect()
+            try:
+                await device.connect()
+            except DBusError as e:
+                if any(text in str(e) for text in _NO_ANSWER_ERRORS):
+                    self._set_unreachable(address, True)
+                raise
 
             self._broadcast_status(f"Waiting for services on {address}...")
             await device.wait_for_services(timeout=10)
@@ -1721,6 +1742,7 @@ class BluetoothAudioManager:
             return
 
         # Clean up all per-address tracking state
+        self._unreachable.discard(address)
         self._a2dp_attempts.pop(address, None)
         self._device_connect_time.pop(address, None)
         self._last_signaled_volume.pop(address, None)
@@ -1830,6 +1852,7 @@ class BluetoothAudioManager:
         self._suppress_reconnect.clear()
         self._a2dp_attempts.clear()
         self._connecting.clear()
+        self._unreachable.clear()
 
         self._broadcast_status(f"Cleared {total} device(s)")
         logger.info("clear_all_devices: removed %d device(s)", total)
@@ -1936,6 +1959,12 @@ class BluetoothAudioManager:
                 device["rssi_stale"] = ts < self._last_rssi_refresh_start
             else:
                 device["rssi_stale"] = False
+
+            device["unreachable"] = (
+                addr in self._unreachable
+                and not device["connected"]
+                and not device["other_adapter"]
+            )
 
         self._apply_friendly_names(discovered)
         return discovered
@@ -2429,6 +2458,34 @@ class BluetoothAudioManager:
             if address not in seen:
                 del self._mpd_missing_since[address]
 
+    # -- Speakers that are off or out of range --
+
+    def _on_adapter_in_use(self, dbus_path: str) -> bool:
+        return dbus_path.startswith(f"{self._adapter_path}/")
+
+    def _on_disconnect_reason(self, dbus_path: str, body: list) -> None:
+        """BlueZ says why a link ended (Device1.Disconnected).
+
+        Local is our own doing, so the speaker is still on.  Timeout means it
+        went out of range or lost power, Remote that it hung up, which is what
+        switching it off looks like.
+        """
+        device = dbus_path.rsplit("/", 1)[-1]
+        if not device.startswith("dev_") or not self._on_adapter_in_use(dbus_path):
+            return
+        if body and body[0] in ("org.bluez.Reason.Timeout", "org.bluez.Reason.Remote"):
+            self._set_unreachable(device[4:].replace("_", ":").upper(), True)
+
+    def _set_unreachable(self, address: str, unreachable: bool) -> None:
+        """Note whether a speaker is off or out of range; update the UI on change."""
+        if unreachable == (address in self._unreachable):
+            return
+        if unreachable:
+            self._unreachable.add(address)
+        else:
+            self._unreachable.discard(address)
+        self._fire_and_forget(self._broadcast_devices(cod_fallback=self._scanning))
+
     # -- RSSI tracking (D-Bus discovery events + silent refresh bursts) --
 
     def _handle_rssi_update(self, dbus_path: str, rssi_variant) -> None:
@@ -2452,6 +2509,8 @@ class BluetoothAudioManager:
         if len(parts) < 2 or not parts[1].startswith("dev_"):
             return
         address = parts[1][4:].replace("_", ":").upper()
+        if self._on_adapter_in_use(dbus_path):
+            self._set_unreachable(address, False)  # heard, so it is on
         # During silent refresh bursts, only track devices we care about
         if not self._scanning:
             if address not in self._device_connect_time and address not in self.managed_devices:
@@ -2492,7 +2551,8 @@ class BluetoothAudioManager:
                 # minute (#319).  Connected BR/EDR-only speakers do not answer
                 # inquiries anyway, so the burst yields nothing for them.
                 # Two sources, so a missed PA event cannot re-enable it.
-                if self._audio_running():
+                # The user can allow it with "Scan while audio plays".
+                if self._audio_running() and not self.config.scan_while_playing:
                     logger.debug("RSSI refresh skipped: audio is running")
                     continue
 
@@ -2628,6 +2688,7 @@ class BluetoothAudioManager:
 
     def _on_device_connected(self, address: str) -> None:
         """Handle device connection event (D-Bus signal)."""
+        self._unreachable.discard(address)
         self._device_connect_time[address] = time.time()
         self._last_signaled_volume.pop(address, None)
         self._last_pa_volume.pop(address, None)

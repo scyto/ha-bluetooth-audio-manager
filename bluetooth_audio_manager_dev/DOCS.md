@@ -63,11 +63,19 @@ Discovered devices appear incrementally as the scan progresses. Pressing
 Scanning interrupts Bluetooth playback, so the add-on asks first if audio is
 playing.
 
+Paired speakers come first, in alphabetical order by the name on the card, and
+stay in place when they connect or disconnect. Speakers found by a scan are
+listed below them under *Nearby*.
+
 **Device cards** show:
 
 - **Device name** and **MAC address**
-- **Status badge** — color-coded: green *Connected*, orange *Paired*,
-  gray *Discovered*
+- **Status badge** — green *Connected*, gray *Discovered*, orange *Paired* for
+  a speaker paired only on another adapter. A paired speaker that isn't
+  connected has a dimmed card reading *Disconnected* or *Off / out of range*.
+  It counts as off when it ends the connection itself, the connection times
+  out, or it doesn't answer, until it connects or a scan hears it. After an
+  add-on restart it reads *Disconnected* until the add-on knows more
 - **Capability badges** (connected devices) — BR/EDR, A2DP, HFP, AVRCP
   with checkmarks (e.g. "A2DP ✓") for active profiles
 - **Signal strength** (connected devices) — RSSI in dBm with a color-coded
@@ -144,6 +152,7 @@ immediately — no restart needed.
 | Reconnect Interval | 30 s | 5–600 s |
 | Max Reconnect Backoff | 300 s | 60–3600 s |
 | Scan Duration | 30 s | 5–120 s |
+| Scan while audio plays | Off | toggle |
 
 - **Auto Reconnect** — automatically reconnect to paired devices when they
   become available after a disconnect or reboot.
@@ -151,6 +160,11 @@ immediately — no restart needed.
   Doubles on each failure up to the max backoff.
 - **Max Reconnect Backoff** — ceiling for the exponential backoff.
 - **Scan Duration** — how long the Add Device scan runs before stopping.
+- **Scan while audio plays** — signal strength is read with a 5-second scan once
+  a minute. By default it pauses while a Bluetooth speaker plays, because it can
+  cause short dropouts. Turn this on to keep scanning during playback. Many
+  speakers don't answer the scan while connected, so they may still show no
+  signal strength.
 
 ## Device settings
 

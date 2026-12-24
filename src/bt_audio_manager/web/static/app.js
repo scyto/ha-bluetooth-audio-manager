@@ -426,18 +426,33 @@ function renderAddDeviceTile() {
   }
 }
 
+// Paired and stored speakers, as opposed to ones a scan has just found
+function isKnownDevice(d) {
+  return !!(d.paired || d.stored || d.connected);
+}
+
 function buildDeviceCard(d) {
   // --- Status badge ---
+  const isOff = !!d.unreachable && !d.connected && isKnownDevice(d);
+  // A copy on another adapter keeps "Paired": it is not ours to connect
+  const isDisconnected = !!d.paired && !d.connected && !isOff && !d.other_adapter;
+  const isDimmed = isOff || isDisconnected;
   const badgeClass = d.connected
     ? "badge-connected"
-    : d.paired
-      ? "badge-paired"
-      : "badge-discovered";
+    : isDimmed
+      ? "badge-inactive"
+      : d.paired
+        ? "badge-paired"
+        : "badge-discovered";
   const statusText = d.connected
     ? "Connected"
-    : d.paired
-      ? "Paired"
-      : "Discovered";
+    : isOff
+      ? "Off / out of range"
+      : isDisconnected
+        ? "Disconnected"
+        : d.paired
+          ? "Paired"
+          : "Discovered";
   const safeAdapter = safeJsString(d.adapter || "");
 
   // --- Kebab menu (paired/stored only) ---
@@ -577,7 +592,7 @@ function buildDeviceCard(d) {
     `;
   }
 
-  const staleClass = d._stale ? " device-stale" : "";
+  const staleClass = d._stale ? " device-stale" : isDimmed ? " device-dimmed" : "";
 
   // A friendly name replaces d.name; keep the speaker's own Bluetooth name
   // visible (meta line + tooltip) so it can still be matched to the device.
@@ -625,7 +640,15 @@ function renderDevices(devices) {
     return;
   }
 
-  grid.innerHTML = devices.map((d) => buildDeviceCard(d)).join("");
+  // Known speakers keep their own rows; scan results start a new one below
+  const known = devices.filter(isKnownDevice);
+  const nearby = devices.filter((d) => !isKnownDevice(d));
+  const nearbyHeading = nearby.length
+    ? '<div class="col-12"><h3 class="device-group-heading">Nearby</h3></div>'
+    : "";
+  grid.innerHTML = known.map(buildDeviceCard).join("")
+    + nearbyHeading
+    + nearby.map(buildDeviceCard).join("");
 }
 
 function renderSinks(sinks) {
@@ -1135,6 +1158,7 @@ async function openSettingsModal() {
     $("#setting-reconnect-interval").value = data.reconnect_interval_seconds;
     $("#setting-reconnect-max-backoff").value = data.reconnect_max_backoff_seconds;
     $("#setting-scan-duration").value = data.scan_duration_seconds;
+    $("#setting-scan-while-playing").checked = data.scan_while_playing;
     new bootstrap.Modal("#settingsModal").show();
   } catch (e) {
     showToast(`Failed to load settings: ${e.message}`, "error");
@@ -1147,6 +1171,7 @@ async function saveSettings() {
     reconnect_interval_seconds: parseInt($("#setting-reconnect-interval").value, 10),
     reconnect_max_backoff_seconds: parseInt($("#setting-reconnect-max-backoff").value, 10),
     scan_duration_seconds: parseInt($("#setting-scan-duration").value, 10),
+    scan_while_playing: $("#setting-scan-while-playing").checked,
   };
   try {
     await apiPut("/api/settings", settings);
@@ -1498,13 +1523,13 @@ const DEVICE_STALE_MS = 20000;       // Keep disappeared devices visible for 20s
 let _staleCleanupTimer = null;
 
 function _sortDevicesStable(devices) {
-  // Priority: connected (0) > paired/stored (1) > discovered (2), then by address
-  const priority = (d) => d.connected ? 0 : (d.paired || d.stored) ? 1 : 2;
-  return devices.slice().sort((a, b) => {
-    const pa = priority(a), pb = priority(b);
-    if (pa !== pb) return pa - pb;
-    return a.address.localeCompare(b.address);
-  });
+  // Known speakers first, then by the name on the card. Never by connection
+  // state: a card must not move when its speaker connects or drops.
+  return devices.slice().sort((a, b) =>
+    isKnownDevice(b) - isKnownDevice(a)
+    || (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base", numeric: true })
+    || a.address.localeCompare(b.address)
+    || (a.adapter || "").localeCompare(b.adapter || ""));
 }
 
 // Wrap renderDevices to cache, debounce removal, and stabilize sort order

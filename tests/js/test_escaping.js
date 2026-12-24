@@ -42,7 +42,8 @@ global.window = {};
 
 const src = fs.readFileSync(APP_JS, "utf8");
 for (const name of ["escapeHtml", "escapeAttr", "safeJsString",
-                    "buildFeatureBadges", "buildDeviceCard",
+                    "buildFeatureBadges", "isKnownDevice", "buildDeviceCard",
+                    "_sortDevicesStable",
                     "buildAdapterProblem", "notPairingMessage"]) {
   const m = src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n\\}`));
   if (!m) {
@@ -163,6 +164,30 @@ check(buildDeviceCard({ ...speaker }).includes("dismissDevice('AA:BB:CC:DD:EE:FF
       "dismiss is limited to the card's adapter");
 check(buildDeviceCard({ ...speaker, adapter: "", paired: true, stored: true })
       .includes("forgetDevice('AA:BB:CC:DD:EE:FF', '')"), "offline speaker is forgotten everywhere");
+
+// -- Speakers that are off, and card order --------------------------------------
+
+const off = buildDeviceCard({ ...speaker, paired: true, stored: true, unreachable: true });
+check(off.includes("device-dimmed") && off.includes("Off / out of range"), "speaker that is off is dimmed and says so");
+check(off.includes("connectDevice("), "speaker that is off can still be connected");
+const idle = buildDeviceCard({ ...speaker, paired: true, stored: true });
+check(idle.includes("device-dimmed") && idle.includes(">Disconnected<") && !idle.includes("Off /"),
+      "disconnected speaker is dimmed and not called off");
+check(!other.includes("device-dimmed") && other.includes(">Paired<"),
+      "speaker paired only on another adapter still reads Paired");
+check(!buildDeviceCard({ ...speaker, paired: true, connected: true, unreachable: true }).includes("device-dimmed"),
+      "connected speaker is never dimmed");
+
+const known = { paired: true, stored: true };
+const order = (list) => _sortDevicesStable(list).map((d) => d.name).join();
+const cards = [
+  { ...known, name: "Speaker 10", address: "1" }, { ...known, name: "bose", address: "2" },
+  { name: "Aardvark", address: "0" }, { ...known, name: "Speaker 2", address: "3" },
+  { ...known, name: "Jabra", address: "4" },
+];
+check(order(cards) === "bose,Jabra,Speaker 2,Speaker 10,Aardvark", "paired by name, scan results last", order(cards));
+check(cards.every((c) => !c.paired || order(cards.map((d) => d === c ? { ...d, connected: true } : d)) === order(cards)),
+      "connecting a speaker never moves a card");
 
 check(notPairingMessage([]) === "", "no hint when nothing was heard");
 check(notPairingMessage(["Bose"]).startsWith("Bose is nearby"), "hint names one speaker");

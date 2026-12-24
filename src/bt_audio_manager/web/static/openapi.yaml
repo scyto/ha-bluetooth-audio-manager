@@ -1017,6 +1017,12 @@ components:
             it is listed twice. Only `/api/forget` with `adapter` applies here.
         paired: { type: boolean }
         connected: { type: boolean }
+        unreachable:
+          type: boolean
+          description: >
+            Switched off or out of range: the speaker ended the link, the link
+            timed out, or it did not answer a connect. False once it connects
+            or a scan hears it, and after an add-on restart until known.
         stored:
           type: boolean
           description: Present in this add-on's persistent device store.
@@ -1174,6 +1180,13 @@ components:
           type: integer
           minimum: 5
           maximum: 120
+        scan_while_playing:
+          type: boolean
+          default: false
+          description: >
+            Keep running the once-a-minute signal strength scan while a
+            Bluetooth speaker plays. Off by default because the scan can cause
+            short dropouts. Scans started with `/api/scan` are not affected.
 
     Adapter:
       type: object

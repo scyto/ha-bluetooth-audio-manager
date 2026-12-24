@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 try:
     import pulsectl
     from bt_audio_manager.audio.pulse import sink_state_name
+    from bt_audio_manager.config import AppConfig
     from bt_audio_manager.manager import BluetoothAudioManager
 except OSError as exc:  # libpulse.so.0 is absent on non-Linux dev machines
     raise unittest.SkipTest(f"libpulse not available: {exc}") from exc
@@ -36,8 +37,9 @@ class SinkStateNameTest(unittest.TestCase):
 
 class RssiBurstGuardTest(unittest.IsolatedAsyncioTestCase):
 
-    async def one_cycle(self, *, event_running=(), poll_running=()):
+    async def one_cycle(self, *, event_running=(), poll_running=(), scan_while_playing=False):
         manager = BluetoothAudioManager.__new__(BluetoothAudioManager)
+        manager.config = AppConfig(scan_while_playing=scan_while_playing)
         manager.RSSI_REFRESH_INTERVAL = 0
         manager.RSSI_REFRESH_DURATION = 0
         manager._scanning = False
@@ -71,6 +73,13 @@ class RssiBurstGuardTest(unittest.IsolatedAsyncioTestCase):
     async def test_events_alone_keep_discovery_off(self):
         start = await self.one_cycle(event_running={"bluez_sink.41_42_00_00_08_75.a2dp_sink"})
         start.assert_not_called()
+
+    async def test_setting_allows_the_burst_during_playback(self):
+        start = await self.one_cycle(
+            event_running={"bluez_sink.41_42_00_00_08_75.a2dp_sink"},
+            scan_while_playing=True,
+        )
+        start.assert_awaited()
 
     async def test_burst_runs_only_when_nothing_plays(self):
         start = await self.one_cycle()
