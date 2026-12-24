@@ -431,6 +431,32 @@ function isKnownDevice(d) {
   return !!(d.paired || d.stored || d.connected);
 }
 
+let linkDiag = null; // last link_diagnostics state from the server
+
+/** Link state for the card of the speaker behind this sink ("" = show nothing). */
+function linkDiagText(diag, sinkName) {
+  if (!diag || !diag.enabled || !diag.sinks.includes(sinkName)) return "";
+  const parts = [];
+  if (diag.bitpool != null) {
+    parts.push(`Quality ${diag.bitpool}${diag.bitpool_max ? `/${diag.bitpool_max}` : ""}`);
+  }
+  const n = diag.skips;
+  parts.push(n
+    ? `${n} ${n === 1 ? "skip" : "skips"} in the last minute (${(diag.skipped_ms / 1000).toFixed(2)} s lost)`
+    : "No skips in the last minute");
+  if (diag.sinks.length > 1) parts.push(`all ${diag.sinks.length} speakers together`);
+  return parts.join(" \u00b7 ");
+}
+
+/** Update the cards in place: rebuilding them every second would close open menus. */
+function updateLinkDiag() {
+  document.querySelectorAll(".device-link-diag").forEach((el) => {
+    const text = linkDiagText(linkDiag, el.dataset.sink);
+    el.querySelector("span").textContent = text;
+    el.classList.toggle("d-none", !text);
+  });
+}
+
 function buildDeviceCard(d) {
   // --- Status badge ---
   const isOff = !!d.unreachable && !d.connected && isKnownDevice(d);
@@ -546,10 +572,15 @@ function buildDeviceCard(d) {
       const vol = matchedSink.mute ? "Muted" : `${matchedSink.volume}%`;
       const stateMap = { running: "Streaming", idle: "Idle", suspended: "Suspended" };
       const stateLabel = stateMap[matchedSink.state] || matchedSink.state;
+      const diagText = linkDiagText(linkDiag, matchedSink.name);
       sinkHtml = `
         <div class="device-slot-sink small text-muted">
           <i class="fas fa-music me-1"></i>${audioParts.length ? escapeHtml(audioParts.join(" / ")) + " &middot; " : ""}${escapeHtml(vol)}
           <span class="badge bg-secondary ms-1">${escapeHtml(stateLabel)}</span>
+        </div>
+        <div class="device-link-diag small text-muted${diagText ? "" : " d-none"}" data-sink="${escapeAttr(matchedSink.name)}"
+             title="How well the Bluetooth link keeps up. Skips are audio thrown away because the link was too slow.">
+          <i class="fas fa-wave-square me-1"></i><span>${escapeHtml(diagText)}</span>
         </div>
       `;
     }
@@ -1151,6 +1182,8 @@ async function doAdapterSwitch(adapterMac, displayLabel, clean) {
 // Section 11b: Add-on Settings Modal
 // ============================================
 
+let _linkDiagWasOn = false;
+
 async function openSettingsModal() {
   try {
     const data = await apiGet("/api/settings");
@@ -1159,6 +1192,16 @@ async function openSettingsModal() {
     $("#setting-reconnect-max-backoff").value = data.reconnect_max_backoff_seconds;
     $("#setting-scan-duration").value = data.scan_duration_seconds;
     $("#setting-scan-while-playing").checked = data.scan_while_playing;
+    // Asks the Supervisor, so it can fail without the other settings failing
+    const diagToggle = $("#setting-link-diagnostics");
+    diagToggle.checked = false;
+    diagToggle.disabled = true;
+    try {
+      const diag = await apiGet("/api/link-diagnostics");
+      diagToggle.checked = !!diag.enabled;
+      diagToggle.disabled = diag.enabled == null;
+    } catch { /* stays disabled */ }
+    _linkDiagWasOn = diagToggle.checked;
     new bootstrap.Modal("#settingsModal").show();
   } catch (e) {
     showToast(`Failed to load settings: ${e.message}`, "error");
@@ -1175,6 +1218,11 @@ async function saveSettings() {
   };
   try {
     await apiPut("/api/settings", settings);
+    const diagToggle = $("#setting-link-diagnostics");
+    if (!diagToggle.disabled && diagToggle.checked !== _linkDiagWasOn) {
+      await apiPut("/api/link-diagnostics", { enabled: diagToggle.checked });
+      _linkDiagWasOn = diagToggle.checked;
+    }
     showToast("Settings saved", "success");
     bootstrap.Modal.getInstance($("#settingsModal"))?.hide();
   } catch (e) {
@@ -1434,6 +1482,10 @@ function connectWebSocket() {
         break;
       case "avrcp_event":
         appendAvrcpEvent(msg);
+        break;
+      case "link_diagnostics":
+        linkDiag = msg;
+        updateLinkDiag();
         break;
       case "log_entry":
         appendLogEntry(msg);

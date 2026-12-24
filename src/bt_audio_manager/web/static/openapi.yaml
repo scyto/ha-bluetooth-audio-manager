@@ -623,6 +623,47 @@ paths:
 
   # -------------------------------------------------------------- Settings --
 
+  /api/link-diagnostics:
+    get:
+      tags: [Audio]
+      summary: Get the link diagnostics state
+      responses:
+        "200":
+          description: Current state and numbers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LinkDiagnostics" }
+    put:
+      tags: [Audio]
+      summary: Switch link diagnostics on or off
+      description: >
+        Sets the Supervisor's log level to `debug`, or back to what it was, and
+        restarts Home Assistant's audio service, which interrupts all playback.
+        The response is sent before that restart is finished. Does nothing when
+        already in the requested state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: Switched, or already in that state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LinkDiagnostics" }
+        "400":
+          description: "`enabled` is missing or not a boolean."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          $ref: "#/components/responses/ServerError"
+
   /api/settings:
     get:
       tags: [Settings]
@@ -840,7 +881,7 @@ paths:
 
         On connect, the server replays current state before switching to live
         events: `devices_changed`, `sinks_changed`, `scan_state`,
-        `adapter_problem`, then buffered `mpris_command`, `avrcp_event`, and `log_entry` entries, then any
+        `adapter_problem`, `link_diagnostics`, then buffered `mpris_command`, `avrcp_event`, and `log_entry` entries, then any
         pending `toast`.
 
         Every message is a JSON object with a `type` field:
@@ -851,6 +892,7 @@ paths:
         | `sinks_changed` | `sinks`: array of Sink |
         | `scan_state` | `scanning`: boolean |
         | `adapter_problem` | `problem`: null, or an object with `kind` (`none` or `off`: no usable adapter at startup; `missing`, `changed`, or `fallback`: the selected adapter is absent but speakers work on another one), `expected` and `current` (MAC or null), `title`, `message` |
+        | `link_diagnostics` | the LinkDiagnostics fields; sent when they change, at most about once a second |
         | `settings_changed` | the RuntimeSettings fields |
         | `log_entry` | `ts`, `level`, `logger`, `message` |
         | `mpris_command` | `command`, `detail`, `ts`, `address` |
@@ -1155,6 +1197,40 @@ components:
         friendly_name:
           type: string
           description: Present in the PUT response; empty when none is set.
+
+    LinkDiagnostics:
+      type: object
+      description: >
+        How well the Bluetooth link keeps up with the audio, read from
+        PulseAudio's debug log. That log does not say which speaker a line is
+        about, so the numbers cover all speakers in `sinks` together.
+      properties:
+        enabled:
+          type: boolean
+          nullable: true
+          description: >
+            Whether the Supervisor's log level is `debug`, also when it was set
+            outside the add-on. Null when the Supervisor could not be asked.
+        sinks:
+          type: array
+          items: { type: string }
+          description: The active (not suspended) Bluetooth sinks.
+        bitpool:
+          type: integer
+          nullable: true
+          description: >
+            SBC quality in use. Null until PulseAudio reports a change, or when
+            more than one speaker is active.
+        bitpool_max:
+          type: integer
+          nullable: true
+          description: The highest SBC quality of this connection, when known.
+        skips:
+          type: integer
+          description: Times audio was thrown away in the last minute because the link was too slow.
+        skipped_ms:
+          type: integer
+          description: Audio lost by those skips, in milliseconds.
 
     RuntimeSettings:
       type: object

@@ -144,7 +144,7 @@ and require an add-on restart to take effect.
 ### App Settings (in-app)
 
 Accessed via **Settings > App Settings** in the header. These take effect
-immediately — no restart needed.
+immediately, without restarting the add-on.
 
 | Setting | Default | Range |
 | ------- | ------- | ----- |
@@ -153,6 +153,7 @@ immediately — no restart needed.
 | Max Reconnect Backoff | 300 s | 60–3600 s |
 | Scan Duration | 30 s | 5–120 s |
 | Scan while audio plays | Off | toggle |
+| Link diagnostics | Off | toggle |
 
 - **Auto Reconnect** — automatically reconnect to paired devices when they
   become available after a disconnect or reboot. While a speaker is playing, the
@@ -169,6 +170,12 @@ immediately — no restart needed.
   cause short dropouts. Turn this on to keep scanning during playback. Many
   speakers don't answer the scan while connected, so they may still show no
   signal strength.
+- **Link diagnostics** — shows on each speaker's card how well the Bluetooth
+  link keeps up, for tracking down dropouts. **Switching it on or off restarts
+  Home Assistant's audio service, which interrupts all playback.** It works by
+  setting the Supervisor's log level to *debug*, so the Supervisor logs more
+  while it is on. Switching it off restores the previous level. See
+  [Troubleshooting](#troubleshooting) for what the numbers mean.
 
 ## Device settings
 
@@ -354,6 +361,22 @@ speaker can be recognised this way.
 
 **Connected but no audio**: Check Settings > System > Audio to verify the
 Bluetooth sink is listed. Try setting it as the default output.
+
+**Dropouts, stutter, or crackling**: Switch on **Link diagnostics** in **App
+Settings** and play something. The speaker's card then shows, for example,
+*Quality 28/53 · 6 skips in the last minute (1.20 s lost)*:
+
+- **Skips** — audio thrown away because the Bluetooth link was too slow. Many
+  skips point to the radio link: distance, interference, the adapter, or
+  something else using it. If you hear dropouts without skips, look at the
+  player or the network instead.
+- **Quality** — the SBC bitpool in use and its maximum. It drops with every skip
+  and climbs back while there are none. It appears once it has changed, and only
+  with one active speaker.
+
+With several active speakers the numbers cover all of them together, because
+PulseAudio doesn't say which one a skip belongs to. The Logs view gets a summary
+line whenever audio was skipped.
 
 **Speaker keeps disconnecting**: Open the device menu (**⋮**) > **Settings**
 and configure the **When Idle** mode. Try **Stay Awake** with the *Infrasound*

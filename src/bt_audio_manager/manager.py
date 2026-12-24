@@ -16,6 +16,7 @@ from dbus_next import BusType, Message, MessageType
 from dbus_next.errors import DBusError, InterfaceNotFoundError
 
 from .audio.keepalive import KeepAliveService
+from .audio.link_diag import LinkDiagnostics
 from .audio.mpd import MPDManager
 from .audio.pulse import PulseAudioManager, run_pactl
 from .bluez.adapter import BluezAdapter
@@ -123,6 +124,8 @@ class BluetoothAudioManager:
         self.managed_devices: dict[str, BluezDevice] = {}
         self._web_server = None
         self.event_bus = EventBus()
+        self.link_diag = LinkDiagnostics(config, self.event_bus, self._broadcast_toast)
+        self._link_diag_task: asyncio.Task | None = None
         self._sink_poll_task: asyncio.Task | None = None
         self._rssi_poll_task: asyncio.Task | None = None
         self._connected_rssi: dict[str, int | None] = {}  # addr → last RSSI
@@ -1073,6 +1076,7 @@ class BluetoothAudioManager:
         # 10. Start periodic sink state polling
         self._sink_poll_task = asyncio.create_task(self._sink_poll_loop())
         self._rssi_poll_task = asyncio.create_task(self._rssi_refresh_loop())
+        self._link_diag_task = asyncio.create_task(self.link_diag.run())
 
         logger.info("Bluetooth Audio Manager started successfully")
 
@@ -1081,13 +1085,16 @@ class BluetoothAudioManager:
         logger.info("Shutting down Bluetooth Audio Manager...")
 
         # Stop sink and RSSI polling, and waiting for an adapter
-        for task in (self._sink_poll_task, self._rssi_poll_task, self._adapter_wait_task):
+        for task in (self._sink_poll_task, self._rssi_poll_task, self._adapter_wait_task,
+                     self._link_diag_task):
             if task and not task.done():
                 task.cancel()
                 try:
                     await task
                 except asyncio.CancelledError:
                     pass
+
+        await self.link_diag.stop()
 
         # Cancel any running scan
         if self._scan_task and not self._scan_task.done():
@@ -2299,6 +2306,10 @@ class BluetoothAudioManager:
                     s["name"] for s in sinks if s.get("state") == "running"
                 }
                 self.sink_names = {s["name"] for s in sinks}
+                self.link_diag.note_sinks({
+                    s["name"]: self._speaker_label(s["name"])
+                    for s in sinks if s.get("state") != "suspended"
+                })
                 # Log sink count transitions
                 if len(sinks) != prev_sink_count:
                     names = [s["name"] for s in sinks] if sinks else []
@@ -2353,6 +2364,7 @@ class BluetoothAudioManager:
             self._running_sinks.clear()
             self._poll_running_sinks = set()
             self.sink_names = set()
+            self.link_diag.note_sinks({})
             self._last_sink_snapshot = "[]"
             self.event_bus.emit("sinks_changed", {"sinks": []})
         try:
@@ -3598,6 +3610,15 @@ class BluetoothAudioManager:
         """Extract BT address from sink name like 'bluez_sink.XX_XX_XX_XX_XX_XX.a2dp_sink'."""
         parts = sink_name.split(".")
         return parts[1].replace("_", ":") if len(parts) >= 2 else ""
+
+    def _speaker_label(self, sink_name: str) -> str:
+        """A speaker's name as shown in the UI, for log lines."""
+        address = self._addr_from_sink_name(sink_name)
+        return (
+            self.store.get_friendly_name(address)
+            or (self.store.get_device(address) or {}).get("name")
+            or address
+        )
 
     def _is_avrcp_enabled(self, address: str) -> bool:
         """Check if AVRCP media buttons are enabled for a device."""

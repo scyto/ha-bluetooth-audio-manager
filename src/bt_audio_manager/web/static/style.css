@@ -482,6 +482,11 @@ h1, h2, h3, h4, h5, h6 {
   margin-bottom: 0.25rem;
 }
 
+/* Row 6b: link diagnostics (only while switched on) */
+.device-link-diag {
+  margin-bottom: 0.25rem;
+}
+
 /* Row 7: feature badges (conditional, no fixed height) */
 .device-slot-features {
   margin-top: 0.25rem;
