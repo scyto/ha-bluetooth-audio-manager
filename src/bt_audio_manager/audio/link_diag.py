@@ -141,9 +141,8 @@ class LinkDiagnostics:
                 await self._watch()
                 continue
             try:
-                await asyncio.wait_for(
-                    self._wake.wait(), None if self.enabled is False else self.RECHECK,
-                )
+                # The level can also be changed outside the app
+                await asyncio.wait_for(self._wake.wait(), self.RECHECK)
             except TimeoutError:
                 pass
 

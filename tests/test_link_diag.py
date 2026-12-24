@@ -165,6 +165,19 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
             await self.d.refresh()
         self.assertIsNone(self.d.enabled)
 
+    async def test_notices_debug_logging_switched_on_outside_the_app(self):
+        self.d.RECHECK = 0.01
+        task = asyncio.create_task(self.d.run())
+        try:
+            await self.until(lambda: self.d.enabled is False)
+            self.level = "debug"
+            await self.until(lambda: "follow" in self.calls)
+            self.assertTrue(self.d.enabled)
+        finally:
+            self.stream.put_nowait(None)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     async def test_follows_the_log_while_on(self):
         self.d.TICK = self.d.RETRY = 0.01
         self.level = "debug"
