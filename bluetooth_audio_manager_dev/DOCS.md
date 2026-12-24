@@ -155,7 +155,11 @@ immediately — no restart needed.
 | Scan while audio plays | Off | toggle |
 
 - **Auto Reconnect** — automatically reconnect to paired devices when they
-  become available after a disconnect or reboot.
+  become available after a disconnect or reboot. While a speaker is playing, the
+  app makes one quick attempt for a speaker that dropped, then waits until
+  nothing has played for a minute, because calling a missing speaker can make the
+  playing one drop out. Speakers that connect by themselves when switched on
+  still do. For others, click **Connect**.
 - **Reconnect Interval** — initial delay between reconnection attempts.
   Doubles on each failure up to the max backoff.
 - **Max Reconnect Backoff** — ceiling for the exponential backoff.
