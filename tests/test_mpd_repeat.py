@@ -2,7 +2,9 @@
 
 A radio server closing the connection made MPD log "player: played <url>"
 and stop; the speaker stayed silent until an outside watchdog played again
-(observed: 3 minutes).  Repeat re-opens the stream at once.
+(observed: 3 minutes).  Repeat re-opens the stream at once.  It is only on
+for live streams: with repeat always on, an announcement started over until
+something stopped it (24.12.2026, reproduced with a real MPD).
 """
 
 import asyncio
@@ -34,6 +36,101 @@ def build():
     return mpd
 
 
+RADIO = "http://streams.radiobob.de/x/mp3-192/mediaplayer/"
+CLIP = "http://homeassistant.local:8123/api/tts_proxy/x.mp3"
+
+
+def playing(mpd, uri, *, elapsed, duration=None, entries=1, state="play"):
+    """Let the fake MPD report this entry."""
+    status = {"state": state, "elapsed": str(elapsed), "playlistlength": str(entries)}
+    if duration is not None:
+        status["duration"] = str(duration)
+    mpd._client.status = AsyncMock(return_value=status)
+    mpd._client.currentsong = AsyncMock(return_value={"file": uri} if uri else {})
+
+
+class LiveOnlyTest(unittest.IsolatedAsyncioTestCase):
+    """Repeat follows what is playing: on for live radio, off for the rest."""
+
+    async def live(self):
+        mpd = build()
+        playing(mpd, RADIO, elapsed=MPDManager.LIVE_SECONDS)
+        await mpd._update_repeat()
+        self.assertTrue(mpd._repeat_on)
+        mpd._client.repeat.reset_mock()
+        return mpd
+
+    async def test_live_stream_switches_repeat_on_once(self):
+        mpd = await self.live()
+        await mpd._update_repeat()
+        mpd._client.repeat.assert_not_called()
+
+    async def test_file_with_a_length_never_gets_repeat(self):
+        mpd = build()
+        playing(mpd, CLIP, elapsed=200, duration=240)
+        await mpd._update_repeat()
+        mpd._client.repeat.assert_not_called()
+
+    async def test_announcement_without_a_length_is_not_live_yet(self):
+        mpd = build()
+        playing(mpd, CLIP, elapsed=MPDManager.LIVE_SECONDS - 1)
+        await mpd._update_repeat()
+        mpd._client.repeat.assert_not_called()
+
+    async def test_zero_duration_means_unknown(self):
+        mpd = build()
+        playing(mpd, RADIO, elapsed=75150, duration=0)
+        await mpd._update_repeat()
+        mpd._client.repeat.assert_awaited_once_with(1)
+
+    async def test_announcement_after_radio_switches_repeat_off(self):
+        mpd = await self.live()
+        playing(mpd, CLIP, elapsed=0)
+        await mpd._update_repeat()
+        mpd._client.repeat.assert_awaited_once_with(0)
+
+    async def test_second_queue_entry_switches_repeat_off(self):
+        mpd = await self.live()
+        playing(mpd, RADIO, elapsed=60, entries=2)
+        await mpd._update_repeat()
+        mpd._client.repeat.assert_awaited_once_with(0)
+
+    async def test_reopened_stream_keeps_repeat(self):
+        mpd = await self.live()
+        playing(mpd, RADIO, elapsed=0)
+        await mpd._update_repeat()
+        mpd._client.repeat.assert_not_called()
+
+    async def test_known_station_gets_repeat_back_at_once(self):
+        mpd = await self.live()
+        playing(mpd, None, elapsed=0, state="stop", entries=0)
+        await mpd._update_repeat()
+        playing(mpd, RADIO, elapsed=1)
+        await mpd._update_repeat()
+        self.assertEqual(
+            [c.args for c in mpd._client.repeat.await_args_list], [(0,), (1,)]
+        )
+
+    async def test_repeat_set_by_the_user_is_left_alone(self):
+        mpd = build()
+        playing(mpd, CLIP, elapsed=5, duration=240)  # repeat=1 came from outside
+        await mpd._update_repeat()
+        mpd._client.repeat.assert_not_called()
+
+    async def test_guard_keeps_repeat_off_during_the_cooldown(self):
+        mpd = await self.live()
+        mpd._repeat_on, mpd._repeat_paused = False, True
+        await mpd._update_repeat()
+        mpd._client.repeat.assert_not_called()
+
+    async def test_lost_connection_changes_nothing(self):
+        mpd = await self.live()
+        mpd._client.status = AsyncMock(side_effect=ConnectionError("gone"))
+        await mpd._update_repeat()
+        self.assertTrue(mpd._repeat_on)
+        mpd._client.repeat.assert_not_called()
+
+
 class RepeatTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_enable_repeat_sets_repeat_and_clears_single(self):
@@ -44,13 +141,22 @@ class RepeatTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_played_lines_from_stderr_count_as_stream_ends(self):
         mpd = build()
+        mpd._repeat_on = True
         mpd._process = MagicMock()
         mpd._process.stderr = FakeStderr([PLAYED, "decoder: something else", PLAYED])
         await mpd._stream_stderr()
         self.assertEqual(len(mpd._stream_ends), 2)
 
+    async def test_files_that_end_do_not_count(self):
+        mpd = build()
+        for _ in range(mpd.REPEAT_GUARD_MAX_ENDS + 3):
+            mpd._on_stream_end()
+        self.assertEqual(mpd._stream_ends, [])
+        self.assertIsNone(mpd._repeat_guard_task)
+
     async def test_occasional_stream_ends_keep_repeat_on(self):
         mpd = build()
+        mpd._repeat_on = True
         for _ in range(mpd.REPEAT_GUARD_MAX_ENDS):
             mpd._on_stream_end()
         self.assertIsNone(mpd._repeat_guard_task)
@@ -58,6 +164,9 @@ class RepeatTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_too_many_ends_switch_repeat_off_then_back_on(self):
         mpd = build()
+        playing(mpd, RADIO, elapsed=100)
+        await mpd._update_repeat()
+        mpd._client.repeat.reset_mock()
         mpd.REPEAT_GUARD_COOLDOWN = 0
         mpd._running = True
         mpd._process = MagicMock(returncode=None)
@@ -71,6 +180,7 @@ class RepeatTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_ends_outside_the_window_do_not_add_up(self):
         mpd = build()
+        mpd._repeat_on = True
         loop = asyncio.get_running_loop()
         for i in range(mpd.REPEAT_GUARD_MAX_ENDS + 3):
             with patch.object(loop, "time", return_value=i * (mpd.REPEAT_GUARD_WINDOW / 2)):

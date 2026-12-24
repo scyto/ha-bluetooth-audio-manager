@@ -3768,9 +3768,6 @@ class BluetoothAudioManager:
                 await self._apply_volume_lock(address)
             else:
                 await self._init_mpd_volume(address, mpd, sink_name)
-            # Live radio: re-open the stream at once when the server ends it,
-            # instead of stopping until something outside plays again.
-            await mpd.enable_repeat()
         except Exception as e:
             logger.warning("MPD start failed for %s: %s", address, e)
 

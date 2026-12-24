@@ -53,7 +53,13 @@ class MPDManager:
         self._connect_lock = asyncio.Lock()
         self._sink_name: str | None = None
         self._stderr_task: asyncio.Task | None = None
-        # Repeat mode + guard against a reconnect loop (see enable_repeat)
+        # Repeat mode for live streams + guard against a reconnect loop
+        # (see _update_repeat)
+        self._live_uri: str | None = None  # last entry recognised as live
+        self._repeat_on = False  # switched on by us; a user's repeat is left alone
+        self._repeat_paused = False  # the guard has tripped
+        self._repeat_lock = asyncio.Lock()
+        self._queue_task: asyncio.Task | None = None  # see _watch_queue
         self._stream_ends: list[float] = []
         self._repeat_guard_task: asyncio.Task | None = None
         self._watch_task: asyncio.Task | None = None  # see _watch_playback
@@ -80,6 +86,7 @@ class MPDManager:
         await self._connect_client()
         self._running = True
         self._watch_task = asyncio.create_task(self._watch_playback())
+        self._queue_task = asyncio.create_task(self._watch_queue())
         logger.info("MPD started for %s on port %d", self._address, self._port)
 
     async def stop(self) -> None:
@@ -90,6 +97,11 @@ class MPDManager:
                 task.cancel()
         self._repeat_guard_task = None
         self._watch_task = None
+        if self._queue_task:
+            # Wait for it: its connection must be closed before MPD goes away
+            self._queue_task.cancel()
+            await asyncio.gather(self._queue_task, return_exceptions=True)
+            self._queue_task = None
 
         if self._stderr_task:
             self._stderr_task.cancel()
@@ -274,19 +286,28 @@ class MPDManager:
     # stops playback, so repeat alone cannot spin.  The guard below covers
     # the remaining case of a server that keeps accepting and immediately
     # closing: too many ends in a short time switch repeat off for a while.
+    #
+    # Repeat is only on while the single queue entry is a live stream.  With
+    # repeat always on, a finite file (an announcement, a doorbell sound)
+    # started over until something stopped it.  MPD does not say whether an
+    # entry is live, so it counts as live once it has played for LIVE_SECONDS
+    # without a known length.  The wait is for announcements that are sent
+    # without a length (chunked TTS); those are over by then.
 
+    LIVE_SECONDS = 30.0
     REPEAT_GUARD_MAX_ENDS = 5      # stream ends tolerated within the window
     REPEAT_GUARD_WINDOW = 60.0     # seconds
     REPEAT_GUARD_COOLDOWN = 600.0  # seconds repeat stays off after tripping
 
     async def enable_repeat(self) -> bool:
-        """Turn MPD's repeat mode on (lost whenever the daemon restarts)."""
+        """Turn MPD's repeat mode on (see _update_repeat for when)."""
         await self._ensure_connected()
         if not self._client:
             return False
         try:
             await self._client.repeat(1)
             await self._client.single(0)
+            self._repeat_on = True
             return True
         except Exception as e:
             logger.debug("MPD repeat on failed (port %d): %s", self._port, e)
@@ -300,12 +321,72 @@ class MPDManager:
             return
         try:
             await self._client.repeat(0)
+            self._repeat_on = False
         except Exception as e:
             logger.debug("MPD repeat off failed (port %d): %s", self._port, e)
             if self._is_connection_error(e):
                 self._disconnect_client()
 
+    async def _update_repeat(self) -> None:
+        """Repeat on for a live stream, off for anything else.
+
+        Called on every watch tick and, through _watch_queue, as soon as the
+        queue changes.  Only touches a repeat mode switched on here: one the
+        user set for a file or a playlist stays.
+        """
+        async with self._repeat_lock:
+            client = self._client
+            if not client:
+                return
+            try:
+                status = await client.status()
+                uri = (await client.currentsong() or {}).get("file")
+                if uri and status.get("state") == "play":
+                    if float(status.get("duration") or 0) > 0:
+                        if uri == self._live_uri:
+                            self._live_uri = None
+                    elif float(status.get("elapsed") or 0) >= self.LIVE_SECONDS:
+                        self._live_uri = uri
+                live = (
+                    uri is not None
+                    and uri == self._live_uri
+                    and int(status.get("playlistlength") or 0) == 1
+                )
+            except Exception as e:
+                logger.debug("MPD repeat check failed (port %d): %s", self._port, e)
+                return
+            if live and not self._repeat_on and not self._repeat_paused:
+                if await self.enable_repeat():
+                    logger.info("[mpd:%d] live stream — repeat on", self._port)
+            elif self._repeat_on and not live:
+                await self._set_repeat_off()
+                logger.info("[mpd:%d] no live stream any more — repeat off", self._port)
+
+    async def _watch_queue(self) -> None:
+        """Run _update_repeat the moment MPD reports a new entry.
+
+        The watch tick alone would be too late for a sound shorter than the
+        tick: started right after a live stream, it would play twice.
+        """
+        while self._running:
+            client = MPDClient()
+            try:
+                await client.connect(MPD_HOST, self._port)
+                if self._password:
+                    await client.password(self._password)
+                async for _ in client.idle(["playlist", "player"]):
+                    await self._update_repeat()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.debug("[mpd:%d] queue watch interrupted: %s", self._port, e)
+            finally:
+                client.disconnect()
+            await asyncio.sleep(self.WATCH_INTERVAL)
+
     def _on_stream_end(self) -> None:
+        if not self._repeat_on:
+            return  # a file or a stopped stream: nothing is re-opened
         now = asyncio.get_running_loop().time()
         self._stream_ends = [t for t in self._stream_ends if now - t < self.REPEAT_GUARD_WINDOW]
         self._stream_ends.append(now)
@@ -323,10 +404,14 @@ class MPDManager:
         self._repeat_guard_task = asyncio.ensure_future(self._repeat_cooldown())
 
     async def _repeat_cooldown(self) -> None:
-        await self._set_repeat_off()
-        await asyncio.sleep(self.REPEAT_GUARD_COOLDOWN)
-        if self.is_running and await self.enable_repeat():
-            logger.info("[mpd:%d] repeat back on after cooldown", self._port)
+        self._repeat_paused = True
+        try:
+            await self._set_repeat_off()
+            await asyncio.sleep(self.REPEAT_GUARD_COOLDOWN)
+        finally:
+            self._repeat_paused = False
+        if self.is_running:
+            await self._update_repeat()  # back on if the stream is still there
 
     # -- Client connection --
 
@@ -456,6 +541,7 @@ class MPDManager:
                 await asyncio.sleep(self.WATCH_INTERVAL)
                 status = await self.get_status()
                 await self._enforce_volume_lock(status)
+                await self._update_repeat()
                 state = status.get("state")
                 if state == "play":
                     if attempt:
