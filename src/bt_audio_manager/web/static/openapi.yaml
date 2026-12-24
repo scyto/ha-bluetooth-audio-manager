@@ -15,7 +15,7 @@ openapi: 3.0.3
 
 info:
   title: Bluetooth Audio Manager API
-  version: "1.4"
+  version: "1.3"
   description: |
     REST API for managing Bluetooth A2DP audio devices — discovery, pairing,
     connection lifecycle, per-device audio settings, and diagnostics.
@@ -1069,10 +1069,6 @@ components:
         mpd_port: { type: integer, nullable: true }
         mpd_hw_volume: { type: integer }
         avrcp_enabled: { type: boolean }
-        volume_lock:
-          type: integer
-          nullable: true
-          description: Volume (%) the speaker is held at; null when not locked.
 
     IdleMode:
       type: string
@@ -1128,16 +1124,6 @@ components:
         avrcp_enabled:
           type: boolean
           description: Route the speaker's transport buttons to MPD.
-        volume_lock:
-          type: integer
-          nullable: true
-          minimum: 1
-          maximum: 100
-          description: >
-            Hold the speaker's own volume at this level (%): changes by speaker
-            buttons, players or automations are undone. Players' own volume
-            still works below it. Used instead of `mpd_hw_volume` while set.
-            `null` turns it off.
         friendly_name:
           type: string
           maxLength: 64
@@ -1160,10 +1146,6 @@ components:
         mpd_port: { type: integer, nullable: true }
         mpd_hw_volume: { type: integer }
         avrcp_enabled: { type: boolean }
-        volume_lock:
-          type: integer
-          nullable: true
-          description: Volume (%) the speaker is held at; null when not locked.
         friendly_name:
           type: string
           description: Present in the PUT response; empty when none is set.

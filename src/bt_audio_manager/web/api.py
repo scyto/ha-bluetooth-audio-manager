@@ -385,7 +385,7 @@ def create_api_routes(
                 "idle_mode", "keep_alive_method",
                 "power_save_delay", "auto_disconnect_minutes",
                 "mpd_enabled", "mpd_port", "mpd_hw_volume",
-                "avrcp_enabled", "volume_lock",
+                "avrcp_enabled",
             }
             settings = {k: v for k, v in body.items() if k in allowed_keys}
             # friendly_name is kept apart from the device record (it survives
@@ -472,12 +472,6 @@ def create_api_routes(
                 if not isinstance(v, int) or v < 1 or v > 100:
                     return web.json_response(
                         {"error": "mpd_hw_volume must be an integer 1-100"}, status=400
-                    )
-            if settings.get("volume_lock") is not None:
-                v = settings["volume_lock"]
-                if type(v) is not int or not 1 <= v <= 100:
-                    return web.json_response(
-                        {"error": "volume_lock must be an integer 1-100, or null"}, status=400
                     )
             if friendly_name is not None:
                 # First: the settings can (re)start MPD, which uses the name

@@ -123,10 +123,6 @@ class BluetoothAudioManager:
         self._last_signaled_volume: dict[str, int] = {}  # addr → raw 0-127
         self._last_pa_volume: dict[str, int] = {}  # addr → last PA vol% seen by the MPD sync
         self._hw_volume_set_at: dict[str, float] = {}  # addr → monotonic time the app set it for MPD
-        self._volume_lock_busy: dict[str, int | None] = {}  # addr being set → last vol% reported meanwhile
-        self._volume_lock_set_at: dict[str, float] = {}  # addr → monotonic time of that
-        self._volume_lock_reply: dict[str, tuple[int, float]] = {}  # addr → (vol% it became, set_at)
-        self._volume_lock_step: dict[str, int] = {}  # addr → nearest vol% the speaker has
         self._device_connect_time: dict[str, float] = {}  # addr → time.time()
         self._connecting: set[str] = set()  # addrs with connection in progress
         self._suppress_reconnect: set[str] = set()  # addresses with user-initiated disconnect
@@ -758,7 +754,6 @@ class BluetoothAudioManager:
                             mpd = self._mpd_instances.get(transport_addr)
                             if (
                                 mpd and mpd.is_running
-                                and self._volume_lock(transport_addr) is None
                                 and not self._hw_volume_just_set(transport_addr)
                             ):
                                 self._fire_and_forget(mpd.set_volume(vol_pct))
@@ -1879,7 +1874,6 @@ class BluetoothAudioManager:
                 device["mpd_port"] = s.get("mpd_port")
                 device["mpd_hw_volume"] = s.get("mpd_hw_volume", 100)
                 device["avrcp_enabled"] = s.get("avrcp_enabled", True)
-                device["volume_lock"] = s.get("volume_lock")
 
         # Add stored devices not currently visible
         discovered_addresses = {d["address"] for d in discovered}
@@ -1910,7 +1904,6 @@ class BluetoothAudioManager:
                         "mpd_port": s.get("mpd_port"),
                         "mpd_hw_volume": s.get("mpd_hw_volume", 100),
                         "avrcp_enabled": s.get("avrcp_enabled", True),
-                        "volume_lock": s.get("volume_lock"),
                     }
                 )
 
@@ -2286,8 +2279,6 @@ class BluetoothAudioManager:
                 if snapshot != self._last_sink_snapshot:
                     self._last_sink_snapshot = snapshot
                     self.event_bus.emit("sinks_changed", {"sinks": sinks})
-                for sink in sinks:
-                    await self._hold_volume(sink["name"], sink["volume"])
                 try:
                     await self._self_heal_mpd(sinks)
                 except asyncio.CancelledError:
@@ -3506,11 +3497,6 @@ class BluetoothAudioManager:
         entry = {"address": addr, "property": "Volume", "value": value, "ts": time.time()}
         self.recent_avrcp.append(entry)
         self.event_bus.emit("avrcp_event", entry)
-        if addr and self._volume_lock(addr) is not None:
-            # Not synced to MPD: its own volume still works below the lock
-            self._last_pa_volume[addr] = volume
-            self._fire_and_forget(self._hold_volume(sink_name, volume))
-            return
         # Sync PA volume change to MPD so HA's media_player entity reflects
         # the speaker's actual volume (speaker buttons → AVRCP → PA → MPD).
         # Skip if volume hasn't changed (PA fires on every sink state change).
@@ -3530,68 +3516,6 @@ class BluetoothAudioManager:
         """
         set_at = self._hw_volume_set_at.get(address, float("-inf"))
         return time.monotonic() - set_at < self.HW_VOLUME_SETTLE
-
-    # -- Volume lock --
-    #
-    # Holds the speaker's own volume (the PulseAudio sink's, which BlueZ passes
-    # on to speakers with AVRCP absolute volume).  Players keep their own
-    # volume below that.
-
-    VOLUME_LOCK_SETTLE = 1.0  # seconds a speaker may take to report the volume it was set to
-    VOLUME_LOCK_MAX_STEP = 7  # largest difference (%) that can be a speaker's coarse step
-
-    def _volume_lock(self, address: str) -> int | None:
-        """The volume (%) this speaker is locked at, or None."""
-        return self.store.get_device_settings(address).get("volume_lock") if self.store else None
-
-    async def _hold_volume(self, sink_name: str, volume: int) -> None:
-        """Put a locked speaker back to its level if *volume* is not it.
-
-        Called for each volume event, and by the sink poll for what those miss.
-        """
-        address = self._addr_from_sink_name(sink_name)
-        level = self._volume_lock(address)
-        if address in self._volume_lock_busy:
-            self._volume_lock_busy[address] = volume  # looked at after the write
-            return
-        if (
-            level is None
-            or volume in (level, self._volume_lock_step.get(address))
-            or not self.pulse
-        ):
-            return
-        set_at = self._volume_lock_set_at.get(address, float("-inf"))
-        if time.monotonic() - set_at < self.VOLUME_LOCK_SETTLE:
-            # Speakers with few volume steps answer with their nearest one, and
-            # insisting on the exact level would never end.  Believe it the
-            # second time: the first could be someone pressing a button.
-            if address not in self._volume_lock_step and abs(volume - level) <= self.VOLUME_LOCK_MAX_STEP:
-                reply, replied_to = self._volume_lock_reply.get(address, (None, None))
-                if reply == volume and replied_to != set_at:
-                    self._volume_lock_step[address] = volume
-                self._volume_lock_reply[address] = (volume, set_at)
-            return  # the sink poll looks again
-        self._volume_lock_busy[address] = None
-        try:
-            logger.info("Volume lock for %s: %d%% → %d%%", address, volume, level)
-            await self.pulse.set_sink_volume(sink_name, level)
-        finally:
-            self._volume_lock_set_at[address] = time.monotonic()
-            reported = self._volume_lock_busy.pop(address)
-        if reported is not None:
-            await self._hold_volume(sink_name, reported)
-
-    async def _apply_volume_lock(self, address: str) -> None:
-        """Bring a speaker to its (new) lock level now, if it has one."""
-        self._volume_lock_step.pop(address, None)
-        self._volume_lock_reply.pop(address, None)
-        self._volume_lock_set_at.pop(address, None)
-        if not self.pulse or not self.pulse.connected or self._volume_lock(address) is None:
-            return  # the sink poll does it once PulseAudio is back
-        sink_name = await self.pulse.get_sink_for_address(address)
-        current = await self.pulse.get_sink_volume(sink_name) if sink_name else None
-        if current:
-            await self._hold_volume(sink_name, current[0])
 
     @staticmethod
     def _addr_from_sink_name(sink_name: str) -> str:
@@ -4001,9 +3925,6 @@ class BluetoothAudioManager:
         if not self.pulse:
             return
         try:
-            if self._volume_lock(address) is not None:
-                await self._apply_volume_lock(address)
-                return
             settings = self.store.get_device_settings(address)
             hw_vol = settings.get("mpd_hw_volume", 100)
             vol_state = await self.pulse.get_sink_volume(sink_name)
@@ -4088,10 +4009,6 @@ class BluetoothAudioManager:
                         s = self.store.get_device_settings(address)
                         delay = s.get("power_save_delay", 0)
                         self._schedule_sink_suspend(address, sink_name, delay)
-
-        # Before MPD, which starts at the locked volume
-        if "volume_lock" in settings:
-            await self._apply_volume_lock(address)
 
         # React to MPD changes
         mpd_changed = {"mpd_enabled", "mpd_port", "mpd_hw_volume"}.intersection(settings)

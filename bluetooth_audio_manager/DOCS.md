@@ -186,23 +186,6 @@ seconds when playback wakes a suspended speaker, while the Bluetooth link gets
 back up to speed. If this bothers you, use **Default** or **Stay Awake**, which
 keep the link open.
 
-### Volume Lock
-
-Keeps the speaker at the volume you choose. If something changes it, such as the
-speaker's buttons, a player or an automation, the app sets it back, usually
-within a second. While it's on:
-
-- Players can still play more quietly than the lock with their own volume, for
-  example MPD's in Home Assistant. They can't go above it.
-- The speaker's buttons no longer change MPD's volume.
-- MPD's **Starting Volume** isn't used.
-
-Some speakers only have a few volume steps. The app then accepts the step
-closest to your setting.
-
-Some speakers don't report their own volume over Bluetooth, and their buttons
-change it without the app noticing. The lock can't undo that.
-
 ### MPD Media Player
 
 Each connected speaker can optionally run its own MPD (Music Player Daemon)

@@ -380,11 +380,6 @@ function buildCapBadges(device) {
   return badges.join("");
 }
 
-function sinkForAddress(address) {
-  const macNorm = address.replace(/:/g, "_").toLowerCase();
-  return currentSinks.find((s) => s.name && s.name.toLowerCase().includes(macNorm));
-}
-
 function buildFeatureBadges(device) {
   const badges = [];
   const im = device.idle_mode || "default";
@@ -394,9 +389,6 @@ function buildFeatureBadges(device) {
     badges.push('<span class="feature-badge border-danger text-danger"><i class="fas fa-heartbeat me-1"></i>Stay Awake</span>');
   } else if (im === "auto_disconnect") {
     badges.push('<span class="feature-badge border-warning text-warning"><i class="fas fa-plug me-1"></i>Auto-Disconnect</span>');
-  }
-  if (device.volume_lock) {
-    badges.push(`<span class="feature-badge border-secondary text-secondary" title="Volume locked"><i class="fas fa-lock me-1"></i>${Number(device.volume_lock)}%</span>`);
   }
   if (device.mpd_enabled) {
     badges.push(`<span class="feature-badge border-primary text-primary"><i class="fas fa-music me-1"></i>MPD :${escapeHtml(String(device.mpd_port || "?"))}</span>`);
@@ -463,7 +455,6 @@ function buildDeviceCard(d) {
     const mpdPort = safeJsString(d.mpd_port ?? "");
     const mpdHwVolume = Number(d.mpd_hw_volume ?? 100) || 0;
     const avrcpEnabled = !!(d.avrcp_enabled ?? true);
-    const volumeLock = Number(d.volume_lock) || 0;
     const safeName = safeJsString(d.name);
     const safeFriendly = safeJsString(d.friendly_name || "");
     const safeBtName = safeJsString(d.bt_name || d.name);
@@ -476,7 +467,7 @@ function buildDeviceCard(d) {
           <i class="fas fa-ellipsis-v"></i>
         </button>
         <ul class="dropdown-menu dropdown-menu-end">
-          ${d.leftover ? "" : `<li><a class="dropdown-item" href="#" onclick="openDeviceSettings('${safeAddr}', '${safeName}', '${audioProfile}', '${idleMode}', '${kaMethod}', ${powerSaveDelay}, ${autoDisconnectMinutes}, ${mpdEnabled}, '${mpdPort}', ${mpdHwVolume}, ${avrcpEnabled}, '${uuidsJson}', '${safeFriendly}', '${safeBtName}', ${volumeLock}); return false;">
+          ${d.leftover ? "" : `<li><a class="dropdown-item" href="#" onclick="openDeviceSettings('${safeAddr}', '${safeName}', '${audioProfile}', '${idleMode}', '${kaMethod}', ${powerSaveDelay}, ${autoDisconnectMinutes}, ${mpdEnabled}, '${mpdPort}', ${mpdHwVolume}, ${avrcpEnabled}, '${uuidsJson}', '${safeFriendly}', '${safeBtName}'); return false;">
             <i class="fas fa-cog me-2"></i>Settings
           </a></li>`}
           ${d.connected && !d.leftover ? `<li><a class="dropdown-item" href="#" onclick="forceReconnectDevice('${safeAddr}'); return false;">
@@ -527,7 +518,10 @@ function buildDeviceCard(d) {
   // --- Sink info (connected only) ---
   let sinkHtml = "";
   if (d.connected) {
-    const matchedSink = sinkForAddress(d.address);
+    const macNorm = d.address.replace(/:/g, "_").toLowerCase();
+    const matchedSink = currentSinks.find(
+      (s) => s.name && s.name.toLowerCase().includes(macNorm),
+    );
     if (matchedSink) {
       const audioParts = [
         matchedSink.sample_rate ? `${(matchedSink.sample_rate / 1000).toFixed(1)} kHz` : null,
@@ -1169,7 +1163,7 @@ async function saveSettings() {
 
 let _settingsAddress = null;
 
-function openDeviceSettings(address, name, audioProfile, idleMode, kaMethod, powerSaveDelay, autoDisconnectMinutes, mpdEnabled, mpdPort, mpdHwVolume, avrcpEnabled, uuidsJson, friendlyName, btName, volumeLock) {
+function openDeviceSettings(address, name, audioProfile, idleMode, kaMethod, powerSaveDelay, autoDisconnectMinutes, mpdEnabled, mpdPort, mpdHwVolume, avrcpEnabled, uuidsJson, friendlyName, btName) {
   _settingsAddress = address;
   $("#device-settings-name").textContent = name;
   $("#device-settings-address").textContent = btName && btName !== name
@@ -1213,9 +1207,6 @@ function openDeviceSettings(address, name, audioProfile, idleMode, kaMethod, pow
   $("#setting-keep-alive-method").value = kaMethod || "infrasound";
   $("#setting-power-save-delay").value = String(powerSaveDelay ?? 0);
   $("#setting-auto-disconnect-minutes").value = String(autoDisconnectMinutes ?? 30);
-  $("#setting-volume-lock").checked = !!volumeLock;
-  $("#setting-volume-lock-level").value = volumeLock || "";
-  toggleVolumeLock();
   $("#setting-mpd-enabled").checked = mpdEnabled || false;
   $("#setting-mpd-hw-volume").value = mpdHwVolume ?? 100;
   $("#setting-mpd-port").value = mpdPort || "";
@@ -1301,14 +1292,6 @@ async function copyMpdHostname(btn) {
   }, 1500);
 }
 
-function toggleVolumeLock() {
-  const locked = $("#setting-volume-lock").checked;
-  const level = $("#setting-volume-lock-level");
-  $("#volume-lock-options").style.display = locked ? "" : "none";
-  // Start from the volume the speaker has now
-  if (locked && !level.value) level.value = sinkForAddress(_settingsAddress)?.volume || 50;
-}
-
 function toggleMpdConfigVisibility() {
   const enabled = $("#setting-mpd-enabled").checked;
   $("#mpd-config-group").style.display = enabled ? "" : "none";
@@ -1334,12 +1317,6 @@ function toggleMpdConfigVisibility() {
 
 async function saveDeviceSettings() {
   if (!_settingsAddress) return;
-  const volumeLock = $("#setting-volume-lock").checked
-    ? Number($("#setting-volume-lock-level").value) : null;
-  if (volumeLock !== null && !(Number.isInteger(volumeLock) && volumeLock >= 1 && volumeLock <= 100)) {
-    showToast("The locked volume must be a whole number from 1 to 100", "error");
-    return;
-  }
   const btn = $("#btnSaveSettings");
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving…';
@@ -1349,7 +1326,6 @@ async function saveDeviceSettings() {
     keep_alive_method: $("#setting-keep-alive-method").value,
     power_save_delay: parseInt($("#setting-power-save-delay").value, 10) || 0,
     auto_disconnect_minutes: parseInt($("#setting-auto-disconnect-minutes").value, 10) || 30,
-    volume_lock: volumeLock,
     mpd_enabled: $("#setting-mpd-enabled").checked,
     // Empty clears the name and falls back to the Bluetooth name
     friendly_name: $("#setting-friendly-name").value.trim(),
