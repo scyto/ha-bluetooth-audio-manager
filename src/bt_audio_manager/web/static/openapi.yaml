@@ -190,7 +190,9 @@ paths:
       description: >
         Merges devices currently visible to BlueZ with devices in the
         persistent store. Stored devices that are not currently visible are
-        returned with `connected: false` and an empty `uuids` list.
+        returned with `connected: false` and an empty `uuids` list. Unpaired
+        devices are listed only when the last `/api/scan` found them, and only
+        until BlueZ drops them.
 
 
         Returns an empty list while the adapter is still initialising.

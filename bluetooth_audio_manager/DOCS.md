@@ -65,7 +65,8 @@ playing.
 
 Paired speakers come first, in alphabetical order by the name on the card, and
 stay in place when they connect or disconnect. Speakers found by a scan are
-listed below them under *Nearby*.
+listed below them under *Nearby*. Only **Add Device** adds to that list. A
+speaker leaves it when it hasn't been heard for a while.
 
 **Device cards** show:
 

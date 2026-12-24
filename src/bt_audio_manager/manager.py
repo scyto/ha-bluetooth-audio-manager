@@ -165,6 +165,7 @@ class BluetoothAudioManager:
         # Scanning state
         self._scanning: bool = False
         self._scan_task: asyncio.Task | None = None
+        self._scan_found: set[str] = set()  # unpaired addrs the last user scan found
         self._scan_resume: list[str] = []  # streams to restart when the scan ends
         self._scan_debounce_handle: asyncio.TimerHandle | None = None
         self._pending_toasts: list[dict] = []  # toasts queued before any WS client connects
@@ -1245,6 +1246,7 @@ class BluetoothAudioManager:
             )
 
         self._scanning = True
+        self._scan_found.clear()
         self._scan_resume = playing
         self._last_rssi_refresh_start = time.time()
         self.event_bus.emit("scan_started", {"duration": duration})
@@ -1865,7 +1867,9 @@ class BluetoothAudioManager:
         if not self.adapter:
             return []  # still initializing
         # Get currently visible devices from BlueZ
-        discovered = await self.adapter.get_audio_devices(cod_fallback=cod_fallback)
+        discovered = await self.adapter.get_audio_devices(
+            cod_fallback=cod_fallback or bool(self._scan_found),
+        )
 
         # Another adapter (HA's, say) can hold its own copy of a speaker.  An
         # unpaired one is noise: pairing always uses the adapter in use.
@@ -1874,6 +1878,7 @@ class BluetoothAudioManager:
             d for d in discovered
             if d["adapter"] == in_use or d["paired"] or d["connected"]
         ]
+        discovered = self._only_scan_results(discovered)
         here = {d["address"] for d in discovered if d["adapter"] == in_use}
 
         # Merge with persistent store info
@@ -1970,6 +1975,25 @@ class BluetoothAudioManager:
 
         self._apply_friendly_names(discovered)
         return discovered
+
+    def _only_scan_results(self, devices: list[dict]) -> list[dict]:
+        """Leave out unpaired devices that no user scan has found.
+
+        The background signal scan makes BlueZ list whatever is nearby, and
+        BlueZ forgets it again soon after, so those would come and go.
+        """
+        def nearby(d: dict) -> bool:
+            return not (
+                d["paired"] or d["connected"] or self.store.get_device(d["address"])
+            )
+
+        present = {d["address"] for d in devices if nearby(d)}
+        if self._scanning:
+            self._scan_found |= present
+        else:
+            # Once BlueZ has dropped one, only another scan brings it back
+            self._scan_found &= present
+        return [d for d in devices if not nearby(d) or d["address"] in self._scan_found]
 
     def _apply_friendly_names(self, devices: list[dict]) -> None:
         """Show the user's name for a speaker in place of its Bluetooth name.
