@@ -41,6 +41,7 @@ def wrapper(path):
 
 def build():
     m = BluetoothAudioManager.__new__(BluetoothAudioManager)
+    m._unreachable = set()
     m.config = AppConfig()
     m.config.save_settings = MagicMock()
     m.bus = MagicMock()

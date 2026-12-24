@@ -63,11 +63,18 @@ Discovered devices appear incrementally as the scan progresses. Pressing
 Scanning interrupts Bluetooth playback, so the add-on asks first if audio is
 playing.
 
+Paired speakers come first, in alphabetical order by the name on the card, and
+stay in place when they connect or disconnect. Speakers found by a scan are
+listed below them under *Nearby*.
+
 **Device cards** show:
 
 - **Device name** and **MAC address**
 - **Status badge** — color-coded: green *Connected*, orange *Paired*,
-  gray *Discovered*
+  gray *Discovered*, gray *Off / out of range* on a dimmed card. A speaker
+  counts as off when it ends the connection itself, the connection times out,
+  or it doesn't answer. It is noticed again when it connects or a scan hears
+  it. After an add-on restart it reads *Paired* until the add-on knows more
 - **Capability badges** (connected devices) — BR/EDR, A2DP, HFP, AVRCP
   with checkmarks (e.g. "A2DP ✓") for active profiles
 - **Signal strength** (connected devices) — RSSI in dBm with a color-coded

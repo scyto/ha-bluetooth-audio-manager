@@ -426,18 +426,28 @@ function renderAddDeviceTile() {
   }
 }
 
+// Paired and stored speakers, as opposed to ones a scan has just found
+function isKnownDevice(d) {
+  return !!(d.paired || d.stored || d.connected);
+}
+
 function buildDeviceCard(d) {
   // --- Status badge ---
+  const isOff = !!d.unreachable && !d.connected && isKnownDevice(d);
   const badgeClass = d.connected
     ? "badge-connected"
-    : d.paired
-      ? "badge-paired"
-      : "badge-discovered";
+    : isOff
+      ? "badge-off"
+      : d.paired
+        ? "badge-paired"
+        : "badge-discovered";
   const statusText = d.connected
     ? "Connected"
-    : d.paired
-      ? "Paired"
-      : "Discovered";
+    : isOff
+      ? "Off / out of range"
+      : d.paired
+        ? "Paired"
+        : "Discovered";
   const safeAdapter = safeJsString(d.adapter || "");
 
   // --- Kebab menu (paired/stored only) ---
@@ -577,7 +587,7 @@ function buildDeviceCard(d) {
     `;
   }
 
-  const staleClass = d._stale ? " device-stale" : "";
+  const staleClass = d._stale ? " device-stale" : isOff ? " device-off" : "";
 
   // A friendly name replaces d.name; keep the speaker's own Bluetooth name
   // visible (meta line + tooltip) so it can still be matched to the device.
@@ -625,7 +635,15 @@ function renderDevices(devices) {
     return;
   }
 
-  grid.innerHTML = devices.map((d) => buildDeviceCard(d)).join("");
+  // Known speakers keep their own rows; scan results start a new one below
+  const known = devices.filter(isKnownDevice);
+  const nearby = devices.filter((d) => !isKnownDevice(d));
+  const nearbyHeading = nearby.length
+    ? '<div class="col-12"><h3 class="device-group-heading">Nearby</h3></div>'
+    : "";
+  grid.innerHTML = known.map(buildDeviceCard).join("")
+    + nearbyHeading
+    + nearby.map(buildDeviceCard).join("");
 }
 
 function renderSinks(sinks) {
@@ -1498,13 +1516,13 @@ const DEVICE_STALE_MS = 20000;       // Keep disappeared devices visible for 20s
 let _staleCleanupTimer = null;
 
 function _sortDevicesStable(devices) {
-  // Priority: connected (0) > paired/stored (1) > discovered (2), then by address
-  const priority = (d) => d.connected ? 0 : (d.paired || d.stored) ? 1 : 2;
-  return devices.slice().sort((a, b) => {
-    const pa = priority(a), pb = priority(b);
-    if (pa !== pb) return pa - pb;
-    return a.address.localeCompare(b.address);
-  });
+  // Known speakers first, then by the name on the card. Never by connection
+  // state: a card must not move when its speaker connects or drops.
+  return devices.slice().sort((a, b) =>
+    isKnownDevice(b) - isKnownDevice(a)
+    || (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base", numeric: true })
+    || a.address.localeCompare(b.address)
+    || (a.adapter || "").localeCompare(b.adapter || ""));
 }
 
 // Wrap renderDevices to cache, debounce removal, and stabilize sort order

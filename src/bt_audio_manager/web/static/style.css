@@ -349,6 +349,26 @@ h1, h2, h3, h4, h5, h6 {
   transition: opacity 0.6s ease;
 }
 
+/* Off or out of range: everything steps back except the badge saying so.
+   Connect and the menu stay usable and come back on hover or focus. */
+.device-card.device-off .card-title,
+.device-card.device-off .card-body > :not(.device-slot-header) {
+  opacity: 0.45;
+  transition: opacity var(--transition-base);
+}
+
+.device-card.device-off .device-actions:hover,
+.device-card.device-off .device-actions:focus-within {
+  opacity: 1;
+}
+
+.device-group-heading {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--bs-secondary-color);
+  margin: 0.5rem 0 0;
+}
+
 .device-card .card-title {
   font-size: 1rem;
   font-weight: 600;
@@ -356,7 +376,13 @@ h1, h2, h3, h4, h5, h6 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: calc(100% - 130px);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.device-slot-header > div {
+  flex-shrink: 0;
+  margin-left: 0.5rem;
 }
 
 /* Kebab dropdown on device cards */
@@ -480,6 +506,7 @@ h1, h2, h3, h4, h5, h6 {
 .badge-connected { background-color: var(--accent-success) !important; }
 .badge-paired { background-color: var(--accent-warning) !important; }
 .badge-discovered { background-color: var(--bs-secondary) !important; }
+.badge-off { background-color: var(--bs-secondary) !important; }
 
 .device-card .badge {
   font-size: 0.7rem;
