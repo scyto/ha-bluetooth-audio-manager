@@ -520,13 +520,17 @@ def create_api_routes(
             v = body["scan_duration_seconds"]
             if not isinstance(v, int) or v < 5 or v > 120:
                 errors.append("scan_duration_seconds must be an integer between 5 and 120")
+        if "scan_while_playing" in body:
+            if not isinstance(body["scan_while_playing"], bool):
+                errors.append("scan_while_playing must be a boolean")
 
         if errors:
             return web.json_response({"error": "; ".join(errors)}, status=400)
 
         # Apply to live config
         allowed = {"auto_reconnect", "reconnect_interval_seconds",
-                    "reconnect_max_backoff_seconds", "scan_duration_seconds"}
+                    "reconnect_max_backoff_seconds", "scan_duration_seconds",
+                    "scan_while_playing"}
         was_auto_reconnect = manager.config.auto_reconnect
         for key in allowed:
             if key in body:

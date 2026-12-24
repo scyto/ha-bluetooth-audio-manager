@@ -1180,6 +1180,13 @@ components:
           type: integer
           minimum: 5
           maximum: 120
+        scan_while_playing:
+          type: boolean
+          default: false
+          description: >
+            Keep running the once-a-minute signal strength scan while a
+            Bluetooth speaker plays. Off by default because the scan can cause
+            short dropouts. Scans started with `/api/scan` are not affected.
 
     Adapter:
       type: object

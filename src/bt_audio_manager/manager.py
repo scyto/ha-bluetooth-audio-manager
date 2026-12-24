@@ -2551,7 +2551,8 @@ class BluetoothAudioManager:
                 # minute (#319).  Connected BR/EDR-only speakers do not answer
                 # inquiries anyway, so the burst yields nothing for them.
                 # Two sources, so a missed PA event cannot re-enable it.
-                if self._audio_running():
+                # The user can allow it with "Scan while audio plays".
+                if self._audio_running() and not self.config.scan_while_playing:
                     logger.debug("RSSI refresh skipped: audio is running")
                     continue
 

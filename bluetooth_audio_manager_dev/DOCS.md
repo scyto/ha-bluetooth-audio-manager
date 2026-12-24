@@ -152,6 +152,7 @@ immediately — no restart needed.
 | Reconnect Interval | 30 s | 5–600 s |
 | Max Reconnect Backoff | 300 s | 60–3600 s |
 | Scan Duration | 30 s | 5–120 s |
+| Scan while audio plays | Off | toggle |
 
 - **Auto Reconnect** — automatically reconnect to paired devices when they
   become available after a disconnect or reboot.
@@ -159,6 +160,11 @@ immediately — no restart needed.
   Doubles on each failure up to the max backoff.
 - **Max Reconnect Backoff** — ceiling for the exponential backoff.
 - **Scan Duration** — how long the Add Device scan runs before stopping.
+- **Scan while audio plays** — signal strength is read with a 5-second scan once
+  a minute. By default it pauses while a Bluetooth speaker plays, because it can
+  cause short dropouts. Turn this on to keep scanning during playback. Many
+  speakers don't answer the scan while connected, so they may still show no
+  signal strength.
 
 ## Device settings
 
