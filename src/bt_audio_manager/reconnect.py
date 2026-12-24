@@ -7,6 +7,7 @@ and attempts to reconnect paired devices automatically.
 import asyncio
 import logging
 import random
+import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -19,6 +20,8 @@ class ReconnectService:
     """Manages automatic reconnection of disconnected Bluetooth audio devices."""
 
     QUICK_RETRY_DELAY = 10  # seconds — fast first attempt for transient glitches
+    QUIET_POLL = 5  # seconds between checks whether audio still plays
+    QUIET_TIME = 60  # seconds without audio before retrying; longer than a pause between tracks
 
     def __init__(self, manager: "BluetoothAudioManager"):
         self._manager = manager
@@ -47,7 +50,7 @@ class ReconnectService:
         """Whether reconnection may proceed right now.
 
         Checked before scheduling work *and* again after every sleep, so
-        turning Auto Reconnect off stops attempts that are already in flight
+        turning Force Reconnection off stops attempts that are already in flight
         rather than only preventing new ones.
         """
         return (
@@ -80,7 +83,7 @@ class ReconnectService:
             task.cancel()
 
     def cancel_all(self) -> None:
-        """Cancel every pending reconnection. Called when Auto Reconnect is off.
+        """Cancel every pending reconnection. Called when Force Reconnection is off.
 
         Checking the setting between attempts is not sufficient on its own:
         ``connect_device()`` may already be running, and it takes tens of
@@ -114,14 +117,14 @@ class ReconnectService:
     async def reconnect_all(self) -> None:
         """Attempt to reconnect all auto-connect devices (called on startup).
 
-        Honours the Auto Reconnect setting.  Without this guard the add-on
+        Honours the Force Reconnection setting.  Without this guard the add-on
         seized every stored device on startup even with the toggle off, so a
         restart or host reboot would take back a speaker the user had
         deliberately left free for another source (#281).
         """
         if not self._reconnect_enabled():
             logger.info(
-                "Auto Reconnect is off — not reconnecting stored devices at startup"
+                "Force Reconnection is off — not reconnecting stored devices at startup"
             )
             return
 
@@ -135,6 +138,38 @@ class ReconnectService:
             self._tasks[address] = asyncio.create_task(
                 self._reconnect_loop(address)
             )
+
+    async def _is_back(self, address: str) -> bool:
+        """Whether the speaker has connected by itself and has its sink."""
+        device = self._manager.managed_devices.get(address)
+        try:
+            if not device or not await device.is_connected():
+                return False
+            mac = address.replace(":", "_")
+            return any(mac in name for name in self._manager.sink_names)
+        except Exception as e:
+            logger.debug("Connection check failed for %s: %s", address, e)
+            return False
+
+    def _recently_played(self) -> bool:
+        return time.monotonic() - self._manager.last_played_at < self.QUIET_TIME
+
+    async def _wait_while_playing(self, address: str) -> None:
+        """Hold a retry back while a speaker is playing.
+
+        Calling a speaker that is off keeps the radio busy for some 45 s (page
+        timeout, then BlueZ falls back to LE), which makes the playing one drop
+        out.  Most speakers connect by themselves when switched on, and BlueZ
+        reports that without any calling.
+        """
+        if not self._recently_played():
+            return
+        logger.info("Reconnect to %s: waiting until playback stops", address)
+        self._manager._broadcast_status("")
+        while self._recently_played() and self._reconnect_enabled():
+            await asyncio.sleep(self.QUIET_POLL)
+            if await self._is_back(address):
+                return
 
     async def _reconnect_loop(self, address: str) -> None:
         """Attempt reconnection with exponential backoff and jitter."""
@@ -199,8 +234,13 @@ class ReconnectService:
                 f"(attempt {attempt + 1})..."
             )
             await asyncio.sleep(total_wait)
+            await self._wait_while_playing(address)
 
             if not self._reconnect_enabled():
+                self._abandon(address)
+                return
+            if await self._is_back(address):
+                logger.info("%s connected by itself, no more retries needed", address)
                 self._abandon(address)
                 return
 
@@ -228,5 +268,5 @@ class ReconnectService:
 
             attempt += 1
 
-        # Loop condition went false (service stopped, or Auto Reconnect off).
+        # Loop condition went false (service stopped, or Force Reconnection off).
         self._abandon(address)

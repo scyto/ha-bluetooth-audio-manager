@@ -43,7 +43,7 @@ Bluetooth integration (used for BLE sensors, beacons, etc.):
 
 The header bar contains:
 
-- **Build info pill** — shows the version string (e.g. `2.2.0` for stable
+- **Build info pill** — shows the version string (e.g. `2.3.0` for stable
   builds, or `sha-4f99686` for dev)
 - **Views** dropdown — switch between **Events** and **Logs** views
 - **Settings** dropdown — open **App Settings** or **Bluetooth Adapters**
@@ -63,11 +63,20 @@ Discovered devices appear incrementally as the scan progresses. Pressing
 Scanning interrupts Bluetooth playback, so the add-on asks first if audio is
 playing.
 
+Paired speakers come first, in alphabetical order by the name on the card, and
+stay in place when they connect or disconnect. Speakers found by a scan are
+listed below them under *Nearby*. Only **Add Device** adds to that list. A
+speaker leaves it when it hasn't been heard for a while.
+
 **Device cards** show:
 
 - **Device name** and **MAC address**
-- **Status badge** — color-coded: green *Connected*, orange *Paired*,
-  gray *Discovered*
+- **Status badge** — green *Connected*, gray *Discovered*, orange *Paired* for
+  a speaker paired only on another adapter. A paired speaker that isn't
+  connected has a dimmed card reading *Disconnected* or *Off / out of range*.
+  It counts as off when it ends the connection itself, the connection times
+  out, or it doesn't answer, until it connects or a scan hears it. After an
+  add-on restart it reads *Disconnected* until the add-on knows more
 - **Capability badges** (connected devices) — BR/EDR, A2DP, HFP, AVRCP
   with checkmarks (e.g. "A2DP ✓") for active profiles
 - **Signal strength** (connected devices) — RSSI in dBm with a color-coded
@@ -106,15 +115,17 @@ Event types:
 - **Transport** — A2DP transport volume events from speakers without AVRCP
   (e.g. initial volume on connect)
 
-The view keeps the most recent 100 events and has a **Clear** button.
+The newest event is at the top. The view keeps the most recent 100 events and
+has a **Clear** button.
 
 ### Logs view
 
-A live-streaming log viewer with:
+A live-streaming log viewer, newest entry at the top, with:
 
 - **Level filter** dropdown — All Levels, Debug, Info, Warning, Error
 - **Search** input — filters by message text (supports regex)
-- **Auto-scroll** toggle — keeps the view pinned to the latest entry
+- **Auto-scroll** toggle — jumps back to the top for each new entry; switch it
+  off to read older entries without the list moving
 - **Live** toggle — pause or resume log streaming
 - **Log count** badge
 
@@ -136,27 +147,59 @@ and require an add-on restart to take effect.
 ### App Settings (in-app)
 
 Accessed via **Settings > App Settings** in the header. These take effect
-immediately — no restart needed.
+immediately, without restarting the add-on.
 
 | Setting | Default | Range |
 | ------- | ------- | ----- |
-| Auto Reconnect | On | toggle |
+| Force Reconnection | On | toggle |
 | Reconnect Interval | 30 s | 5–600 s |
 | Max Reconnect Backoff | 300 s | 60–3600 s |
 | Scan Duration | 30 s | 5–120 s |
+| Scan while audio plays | Off | toggle |
+| Link diagnostics | Off | toggle |
 
-- **Auto Reconnect** — automatically reconnect to paired devices when they
-  become available after a disconnect or reboot.
+- **Force Reconnection** — keep calling paired speakers that lost their
+  connection, and call them when the add-on starts. Well-behaved speakers don't
+  need this: they connect by themselves when switched on, whether this is on or
+  off. It helps with speakers that don't, and with speakers that stayed on while
+  Home Assistant restarted. While a speaker is playing, the app makes one quick
+  attempt for a speaker that dropped, then waits until nothing has played for a
+  minute, because calling a missing speaker can make the playing one drop out.
+  Not to be confused with **Force Reconnect** in a device's menu, which
+  disconnects and reconnects that speaker once.
 - **Reconnect Interval** — initial delay between reconnection attempts.
   Doubles on each failure up to the max backoff.
 - **Max Reconnect Backoff** — ceiling for the exponential backoff.
 - **Scan Duration** — how long the Add Device scan runs before stopping.
+- **Scan while audio plays** — signal strength is read with a 5-second scan once
+  a minute. By default it pauses while a Bluetooth speaker plays, because it can
+  cause short dropouts. Turn this on to keep scanning during playback. Many
+  speakers don't answer the scan while connected, so they may still show no
+  signal strength.
+- **Link diagnostics** — shows on each speaker's card how well the Bluetooth
+  link keeps up, for tracking down dropouts. **Switching it on or off restarts
+  Home Assistant's audio service, which interrupts all playback.** It works by
+  setting the Supervisor's log level to *debug*, so the Supervisor logs more
+  while it is on. Switching it off restores the previous level. See
+  [Troubleshooting](#troubleshooting) for what the numbers mean.
 
 ## Device settings
 
 Open a device's menu (**⋮**) and select **Settings** to configure per-device
 options. Settings are stored in `/config/paired_devices.json` (addon_config) and
 persist across restarts, HA backups, and add-on reinstalls.
+
+### Name
+
+Your own name for the speaker, for example *Kitchen*. The app shows it instead
+of the Bluetooth name, which stays visible on the card in smaller text. This
+helps when you have several identical speakers. Leave it empty to use the
+Bluetooth name.
+
+The name stays if you forget the speaker and pair it again, or switch to another
+adapter. It is also used as the name of the MPD output, from the next time MPD
+starts. Players in Home Assistant keep their names; rename those in Home
+Assistant.
 
 ### When Idle
 
@@ -167,7 +210,7 @@ Controls what happens when audio playback stops on a connected device.
 | **Default** (do nothing) | No action taken. The speaker's own hardware idle timer determines when it sleeps. |
 | **Power Save** (let speaker sleep) | Suspends the A2DP audio transport after a configurable delay: *Immediately*, *30 s*, *1 min*, or *5 min*. This releases the audio stream so the speaker's internal timer can power it down. |
 | **Stay Awake** | Streams inaudible audio to prevent the speaker from auto-shutting down. Two methods: **Infrasound** (2 Hz sine wave — recommended; fools silence detection) or **Silence** (PCM zeros — lower CPU, but some speakers still detect this as silence). |
-| **Auto-Disconnect** | Fully disconnects the Bluetooth device after a configurable idle timeout: *5*, *15*, *30*, or *60 minutes*. The device will reconnect automatically if Auto Reconnect is enabled. |
+| **Auto-Disconnect** | Fully disconnects the Bluetooth device after a configurable idle timeout: *5*, *15*, *30*, or *60 minutes*. The device will reconnect automatically if Force Reconnection is enabled. |
 
 With **Power Save**, the sound can crackle or be of lower quality for a few
 seconds when playback wakes a suspended speaker, while the Bluetooth link gets
@@ -185,16 +228,20 @@ Enable MPD in the device's settings modal and toggle **MPD Media Player**.
 A TCP port from the 6600–6609 pool is assigned automatically, or you can pick
 one manually.
 
-**Hardware Volume** (1–100%, default 100%) controls the speaker's volume level
-when MPD starts. MPD's software volume then acts as the single volume knob — so
-`media_player.volume_set 0.5` in an automation means 50% perceived loudness.
+**Starting Volume** (1–100%, default 100%) is the volume the speaker is set to
+when MPD starts. The app's card shows it. MPD's own volume, the slider in Home
+Assistant, starts at 100% and works below it: at 100% you hear the full Starting
+Volume. Moving the slider doesn't change the percentage on the card.
+
+On speakers that don't share their volume over Bluetooth, Starting Volume lowers
+the signal sent to the speaker, and the speaker's own volume stays as it is.
 
 | Scenario | Behavior |
 | -------- | -------- |
-| **MPD starts, no audio playing** | Speaker hardware set to configured %, MPD becomes the single volume knob |
-| **MPD starts, audio already playing** | Hardware left alone, MPD synced to current hardware level |
+| **MPD starts, no audio playing** | Speaker set to Starting Volume, MPD at 100% |
+| **MPD starts, audio already playing** | Speaker left alone, MPD at 100% |
 | **Speaker button press** | Hardware volume change is synced to MPD → HA entity updates |
-| **HA automation** `media_player.volume_set` | MPD software volume changes → effective output = that % |
+| **HA automation** `media_player.volume_set` | MPD volume changes, below the speaker's volume |
 | **TTS with volume preset** | Automation sets volume then speaks → plays at that level |
 
 To add the speaker to HA: install the **MPD** integration and point it at
@@ -269,7 +316,7 @@ keep it and clear the error; nothing is unpaired.
 
 Everything this add-on's UI does is a REST call, and Home Assistant can make
 those calls itself — so you can connect a speaker from an automation, script,
-schedule, or dashboard button. This is the usual way to keep **Auto Reconnect**
+schedule, or dashboard button. This is the usual way to keep **Force Reconnection**
 turned off (so the add-on stops competing with a phone for the speaker) while
 still connecting on demand.
 
@@ -320,6 +367,22 @@ speaker can be recognised this way.
 
 **Connected but no audio**: Check Settings > System > Audio to verify the
 Bluetooth sink is listed. Try setting it as the default output.
+
+**Dropouts, stutter, or crackling**: Switch on **Link diagnostics** in **App
+Settings** and play something. The speaker's card then shows, for example,
+*Quality 28/53 · 6 skips in the last minute (1.20 s lost)*:
+
+- **Skips** — audio thrown away because the Bluetooth link was too slow. Many
+  skips point to the radio link: distance, interference, the adapter, or
+  something else using it. If you hear dropouts without skips, look at the
+  player or the network instead.
+- **Quality** — the SBC bitpool in use and its maximum. It drops with every skip
+  and climbs back while there are none. It appears once it has changed, and only
+  with one active speaker.
+
+With several active speakers the numbers cover all of them together, because
+PulseAudio doesn't say which one a skip belongs to. The Logs view gets a summary
+line whenever audio was skipped.
 
 **Speaker keeps disconnecting**: Open the device menu (**⋮**) > **Settings**
 and configure the **When Idle** mode. Try **Stay Awake** with the *Infrasound*

@@ -11,7 +11,7 @@ from aiohttp import web
 from aiohttp.web import WebSocketResponse
 from dbus_next.errors import DBusError
 
-from ..persistence.store import normalize_address
+from ..persistence.store import FRIENDLY_NAME_MAX_LEN, normalize_address
 
 if TYPE_CHECKING:
     from ..manager import BluetoothAudioManager
@@ -388,10 +388,29 @@ def create_api_routes(
                 "avrcp_enabled",
             }
             settings = {k: v for k, v in body.items() if k in allowed_keys}
-            if not settings:
+            # friendly_name is kept apart from the device record (it survives
+            # Forget + re-pair), so it is validated and stored separately.
+            friendly_name = body.get("friendly_name") if isinstance(body, dict) else None
+            if not settings and friendly_name is None:
                 return web.json_response(
                     {"error": "No valid settings provided"}, status=400
                 )
+            if friendly_name is not None:
+                if not isinstance(friendly_name, str):
+                    return web.json_response(
+                        {"error": "friendly_name must be a string"}, status=400
+                    )
+                friendly_name = friendly_name.strip()
+                if len(friendly_name) > FRIENDLY_NAME_MAX_LEN:
+                    return web.json_response(
+                        {"error": f"friendly_name must be at most {FRIENDLY_NAME_MAX_LEN} characters"},
+                        status=400,
+                    )
+                if any(ord(c) < 32 or ord(c) == 127 for c in friendly_name):
+                    return web.json_response(
+                        {"error": "friendly_name must not contain control characters"},
+                        status=400,
+                    )
             if "audio_profile" in settings:
                 from ..bluez.constants import HFP_SWITCHING_ENABLED
                 if not HFP_SWITCHING_ENABLED:
@@ -454,13 +473,18 @@ def create_api_routes(
                     return web.json_response(
                         {"error": "mpd_hw_volume must be an integer 1-100"}, status=400
                     )
-            result = await manager.update_device_settings(address, settings)
-            if result is None:
-                return web.json_response(
-                    {"error": f"Device {address} not found"}, status=404
-                )
+            if friendly_name is not None:
+                # First: the settings can (re)start MPD, which uses the name
+                await manager.set_friendly_name(address, friendly_name)
+            if settings:
+                result = await manager.update_device_settings(address, settings)
+                if result is None:
+                    return web.json_response(
+                        {"error": f"Device {address} not found"}, status=404
+                    )
             # Return current settings (includes auto-allocated port, etc.)
-            current = manager.store.get_device_settings(address)
+            current = dict(manager.store.get_device_settings(address))
+            current["friendly_name"] = manager.store.get_friendly_name(address)
             return web.json_response({"address": address, "settings": current})
         except Exception as e:
             logger.error("Failed to update settings for %s: %s", address, e)
@@ -496,19 +520,23 @@ def create_api_routes(
             v = body["scan_duration_seconds"]
             if not isinstance(v, int) or v < 5 or v > 120:
                 errors.append("scan_duration_seconds must be an integer between 5 and 120")
+        if "scan_while_playing" in body:
+            if not isinstance(body["scan_while_playing"], bool):
+                errors.append("scan_while_playing must be a boolean")
 
         if errors:
             return web.json_response({"error": "; ".join(errors)}, status=400)
 
         # Apply to live config
         allowed = {"auto_reconnect", "reconnect_interval_seconds",
-                    "reconnect_max_backoff_seconds", "scan_duration_seconds"}
+                    "reconnect_max_backoff_seconds", "scan_duration_seconds",
+                    "scan_while_playing"}
         was_auto_reconnect = manager.config.auto_reconnect
         for key in allowed:
             if key in body:
                 setattr(manager.config, key, body[key])
 
-        # Turning Auto Reconnect off must stop attempts already under way, not
+        # Turning Force Reconnection off must stop attempts already under way, not
         # merely prevent new ones. A reconnect task can be sitting inside
         # connect_device() for tens of seconds, and would still seize the
         # speaker the user just asked us to leave alone (#281).
@@ -524,6 +552,31 @@ def create_api_routes(
 
         logger.info("Runtime settings updated: %s", manager.config.runtime_settings)
         return web.json_response(manager.config.runtime_settings)
+
+    @routes.get("/api/link-diagnostics")
+    async def get_link_diagnostics(request: web.Request) -> web.Response:
+        """Return whether link diagnostics are on, and the current numbers."""
+        await manager.link_diag.refresh()
+        return web.json_response(manager.link_diag.snapshot())
+
+    @routes.put("/api/link-diagnostics")
+    async def set_link_diagnostics(request: web.Request) -> web.Response:
+        """Switch link diagnostics on or off (restarts the audio service)."""
+        try:
+            enabled = (await request.json())["enabled"]
+        except Exception:
+            enabled = None
+        if not isinstance(enabled, bool):
+            return web.json_response({"error": "enabled must be a boolean"}, status=400)
+        try:
+            await manager.link_diag.set_enabled(enabled)
+        except Exception as e:
+            logger.error("Failed to switch link diagnostics: %s", e)
+            return web.json_response(
+                {"error": "Could not switch link diagnostics. Check add-on logs for details."},
+                status=500,
+            )
+        return web.json_response(manager.link_diag.snapshot())
 
     @routes.get("/api/audio/sinks")
     async def audio_sinks(request: web.Request) -> web.Response:
@@ -827,11 +880,15 @@ def create_api_routes(
                 "problem": manager.adapter_problem,
             })
 
-            # Replay recent MPRIS/AVRCP events
-            for entry in manager.recent_mpris:
-                await ws.send_json({"type": "mpris_command", **entry})
-            for entry in manager.recent_avrcp:
-                await ws.send_json({"type": "avrcp_event", **entry})
+            await ws.send_json({
+                "type": "link_diagnostics", **manager.link_diag.snapshot(),
+            })
+
+            # Replay recent MPRIS/AVRCP events in the order they happened
+            recent = [{"type": "mpris_command", **e} for e in manager.recent_mpris]
+            recent += [{"type": "avrcp_event", **e} for e in manager.recent_avrcp]
+            for entry in sorted(recent, key=lambda e: e.get("ts", 0)):
+                await ws.send_json(entry)
 
             # Replay recent log entries
             if log_handler:

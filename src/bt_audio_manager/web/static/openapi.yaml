@@ -15,7 +15,7 @@ openapi: 3.0.3
 
 info:
   title: Bluetooth Audio Manager API
-  version: "1.2"
+  version: "1.3"
   description: |
     REST API for managing Bluetooth A2DP audio devices — discovery, pairing,
     connection lifecycle, per-device audio settings, and diagnostics.
@@ -190,7 +190,9 @@ paths:
       description: >
         Merges devices currently visible to BlueZ with devices in the
         persistent store. Stored devices that are not currently visible are
-        returned with `connected: false` and an empty `uuids` list.
+        returned with `connected: false` and an empty `uuids` list. Unpaired
+        devices are listed only when the last `/api/scan` found them, and only
+        until BlueZ drops them.
 
 
         Returns an empty list while the adapter is still initialising.
@@ -296,7 +298,7 @@ paths:
       summary: Connect a paired device
       description: |
         Connects a device that is already paired. This is the endpoint to call
-        from a Home Assistant automation when Auto Reconnect is deliberately
+        from a Home Assistant automation when Force Reconnection is deliberately
         turned off — for example to power on an amplifier on a schedule
         without the add-on competing for the speaker the rest of the time.
 
@@ -623,6 +625,47 @@ paths:
 
   # -------------------------------------------------------------- Settings --
 
+  /api/link-diagnostics:
+    get:
+      tags: [Audio]
+      summary: Get the link diagnostics state
+      responses:
+        "200":
+          description: Current state and numbers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LinkDiagnostics" }
+    put:
+      tags: [Audio]
+      summary: Switch link diagnostics on or off
+      description: >
+        Sets the Supervisor's log level to `debug`, or back to what it was, and
+        restarts Home Assistant's audio service, which interrupts all playback.
+        The response is sent before that restart is finished. Does nothing when
+        already in the requested state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: Switched, or already in that state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LinkDiagnostics" }
+        "400":
+          description: "`enabled` is missing or not a boolean."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          $ref: "#/components/responses/ServerError"
+
   /api/settings:
     get:
       tags: [Settings]
@@ -840,8 +883,9 @@ paths:
 
         On connect, the server replays current state before switching to live
         events: `devices_changed`, `sinks_changed`, `scan_state`,
-        `adapter_problem`, then buffered `mpris_command`, `avrcp_event`, and `log_entry` entries, then any
-        pending `toast`.
+        `adapter_problem`, `link_diagnostics`, then buffered `mpris_command` and
+        `avrcp_event` entries together in time order, then buffered `log_entry`
+        entries, oldest first, then any pending `toast`.
 
         Every message is a JSON object with a `type` field:
 
@@ -851,6 +895,7 @@ paths:
         | `sinks_changed` | `sinks`: array of Sink |
         | `scan_state` | `scanning`: boolean |
         | `adapter_problem` | `problem`: null, or an object with `kind` (`none` or `off`: no usable adapter at startup; `missing`, `changed`, or `fallback`: the selected adapter is absent but speakers work on another one), `expected` and `current` (MAC or null), `title`, `message` |
+        | `link_diagnostics` | the LinkDiagnostics fields; sent when they change, at most about once a second |
         | `settings_changed` | the RuntimeSettings fields |
         | `log_entry` | `ts`, `level`, `logger`, `message` |
         | `mpris_command` | `command`, `detail`, `ts`, `address` |
@@ -980,7 +1025,25 @@ components:
         visible to BlueZ.
       properties:
         address: { type: string, example: "AA:BB:CC:DD:EE:FF" }
-        name: { type: string, example: Kitchen Speaker }
+        name:
+          type: string
+          example: Kitchen
+          description: >
+            Name to display: the user's `friendly_name` when set, otherwise
+            `bt_name`.
+        bt_name:
+          type: string
+          example: ES-BT17
+          description: >
+            Name the speaker reports over Bluetooth (or the one stored when it
+            was paired).
+        friendly_name:
+          type: string
+          example: Kitchen
+          description: >
+            The user's own name for this speaker; empty when none is set. Set
+            it with `PUT /api/devices/{address}/settings`. Stored per address,
+            so it survives Forget + re-pair.
         path:
           type: string
           description: BlueZ object path.
@@ -999,6 +1062,12 @@ components:
             it is listed twice. Only `/api/forget` with `adapter` applies here.
         paired: { type: boolean }
         connected: { type: boolean }
+        unreachable:
+          type: boolean
+          description: >
+            Switched off or out of range: the speaker ended the link, the link
+            timed out, or it did not answer a connect. False once it connects
+            or a scan hears it, and after an add-on restart until known.
         stored:
           type: boolean
           description: Present in this add-on's persistent device store.
@@ -1106,6 +1175,14 @@ components:
         avrcp_enabled:
           type: boolean
           description: Route the speaker's transport buttons to MPD.
+        friendly_name:
+          type: string
+          maxLength: 64
+          description: >
+            Name shown instead of the Bluetooth name in the app, also used as
+            the MPD output name from the next MPD start. Surrounding
+            whitespace is dropped; an empty string clears it. Control
+            characters are rejected with 400.
 
     DeviceSettings:
       type: object
@@ -1120,6 +1197,43 @@ components:
         mpd_port: { type: integer, nullable: true }
         mpd_hw_volume: { type: integer }
         avrcp_enabled: { type: boolean }
+        friendly_name:
+          type: string
+          description: Present in the PUT response; empty when none is set.
+
+    LinkDiagnostics:
+      type: object
+      description: >
+        How well the Bluetooth link keeps up with the audio, read from
+        PulseAudio's debug log. That log does not say which speaker a line is
+        about, so the numbers cover all speakers in `sinks` together.
+      properties:
+        enabled:
+          type: boolean
+          nullable: true
+          description: >
+            Whether the Supervisor's log level is `debug`, also when it was set
+            outside the add-on. Null when the Supervisor could not be asked.
+        sinks:
+          type: array
+          items: { type: string }
+          description: The active (not suspended) Bluetooth sinks.
+        bitpool:
+          type: integer
+          nullable: true
+          description: >
+            SBC quality in use. Null until PulseAudio reports a change, or when
+            more than one speaker is active.
+        bitpool_max:
+          type: integer
+          nullable: true
+          description: The highest SBC quality of this connection, when known.
+        skips:
+          type: integer
+          description: Times audio was thrown away in the last minute because the link was too slow.
+        skipped_ms:
+          type: integer
+          description: Audio lost by those skips, in milliseconds.
 
     RuntimeSettings:
       type: object
@@ -1145,6 +1259,13 @@ components:
           type: integer
           minimum: 5
           maximum: 120
+        scan_while_playing:
+          type: boolean
+          default: false
+          description: >
+            Keep running the once-a-minute signal strength scan while a
+            Bluetooth speaker plays. Off by default because the scan can cause
+            short dropouts. Scans started with `/api/scan` are not affected.
 
     Adapter:
       type: object

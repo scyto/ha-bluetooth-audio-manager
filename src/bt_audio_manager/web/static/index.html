@@ -276,27 +276,44 @@
             <label for="setting-scan-duration" class="form-label">Scan Duration (seconds)</label>
             <input type="number" class="form-control" id="setting-scan-duration" min="5" max="120" step="1">
             <div class="form-text">
-              How long to scan for discoverable Bluetooth audio devices (5&ndash;60).
+              How long to scan for discoverable Bluetooth audio devices (5&ndash;120).
+            </div>
+          </div>
+
+          <!-- Signal scan during playback -->
+          <div class="mb-3">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="setting-scan-while-playing">
+              <label class="form-check-label" for="setting-scan-while-playing">
+                <strong>Scan while audio plays</strong>
+              </label>
+            </div>
+            <div class="form-text">
+              Signal strength is read with a 5-second scan once a minute. By default it
+              pauses while a Bluetooth speaker plays, because it can cause short dropouts.
+              Turn this on to keep scanning during playback.
             </div>
           </div>
 
           <hr>
 
-          <!-- Auto Reconnect -->
+          <!-- Force Reconnection -->
           <div class="mb-3">
             <div class="form-check form-switch">
-              <input class="form-check-input" type="checkbox" id="setting-auto-reconnect">
+              <input class="form-check-input" type="checkbox" id="setting-auto-reconnect" onchange="toggleReconnectOptions()">
               <label class="form-check-label" for="setting-auto-reconnect">
-                <strong>Auto Reconnect</strong>
+                <strong>Force Reconnection</strong>
               </label>
             </div>
             <div class="form-text">
-              Automatically reconnect to paired devices when they become available.
+              Keep calling paired speakers that lost their connection, and call them when the
+              app starts. Not needed for well-behaved speakers: those connect by themselves
+              when switched on, whether this is on or off.
             </div>
           </div>
 
           <!-- Reconnect Interval -->
-          <div class="mb-3">
+          <div class="mb-3 reconnect-option">
             <label for="setting-reconnect-interval" class="form-label">Reconnect Interval (seconds)</label>
             <input type="number" class="form-control" id="setting-reconnect-interval" min="5" max="600" step="1">
             <div class="form-text">
@@ -305,11 +322,29 @@
           </div>
 
           <!-- Max Reconnect Backoff -->
-          <div class="mb-3">
+          <div class="mb-3 reconnect-option">
             <label for="setting-reconnect-max-backoff" class="form-label">Max Reconnect Backoff (seconds)</label>
             <input type="number" class="form-control" id="setting-reconnect-max-backoff" min="60" max="3600" step="1">
             <div class="form-text">
               Maximum delay between reconnection attempts with exponential backoff (60&ndash;3600).
+            </div>
+          </div>
+
+          <hr>
+
+          <!-- Link diagnostics -->
+          <div class="mb-3">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="setting-link-diagnostics">
+              <label class="form-check-label" for="setting-link-diagnostics">
+                <strong>Link diagnostics</strong>
+              </label>
+            </div>
+            <div class="form-text">
+              Shows on each speaker's card how well the Bluetooth link keeps up, for tracking
+              down dropouts. <strong>Switching this on or off restarts Home Assistant's audio
+              service, which interrupts all playback.</strong> While it is on, the Home Assistant
+              Supervisor also writes debug logs.
             </div>
           </div>
         </div>
@@ -334,6 +369,13 @@
         <div class="modal-body">
           <h6 id="device-settings-name" class="fw-semibold mb-1"></h6>
           <p id="device-settings-address" class="font-monospace small text-muted mb-3"></p>
+
+          <!-- Friendly name -->
+          <div class="mb-3">
+            <label for="setting-friendly-name" class="form-label"><strong>Name</strong></label>
+            <input type="text" class="form-control" id="setting-friendly-name" maxlength="64" autocomplete="off">
+            <div class="form-text">Shown in this app instead of the Bluetooth name. Leave empty to use the Bluetooth name. Players in Home Assistant are renamed there.</div>
+          </div>
 
           <!-- Audio Profile -->
           <div class="mb-3">
@@ -417,12 +459,12 @@
           <!-- MPD Config (shown when enabled) -->
           <div id="mpd-config-group" style="display:none;">
             <div class="mb-3">
-              <label for="setting-mpd-hw-volume" class="form-label">Hardware Volume (%)</label>
+              <label for="setting-mpd-hw-volume" class="form-label">Starting Volume (%)</label>
               <input type="number" class="form-control" id="setting-mpd-hw-volume"
                      min="1" max="100" step="1" value="100">
               <div class="form-text">
-                Sets speaker hardware volume when MPD starts (1&ndash;100%). MPD then controls
-                perceived loudness as a single volume knob. Default: 100%.
+                Volume the speaker is set to when MPD starts (1&ndash;100%). The volume slider in
+                Home Assistant works below this. Default: 100%.
               </div>
             </div>
             <div class="mb-3">

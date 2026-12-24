@@ -16,6 +16,7 @@ from dbus_next import BusType, Message, MessageType
 from dbus_next.errors import DBusError, InterfaceNotFoundError
 
 from .audio.keepalive import KeepAliveService
+from .audio.link_diag import LinkDiagnostics
 from .audio.mpd import MPDManager
 from .audio.pulse import PulseAudioManager, run_pactl
 from .bluez.adapter import BluezAdapter
@@ -36,6 +37,19 @@ def _dbus_val(variant, default=None):
     if variant is None:
         return default
     return variant.value if hasattr(variant, "value") else variant
+
+
+# How BlueZ ends a connect to a speaker that does not answer.  With a paired
+# dual-mode speaker it tries LE after the page timeout, so what comes back is
+# the LE error (seen with a Bose that was switched off).
+_NO_ANSWER_ERRORS = (
+    "br-connection-page-timeout",
+    "br-connection-timeout",
+    "le-connection-abort-by-local",
+    "le-connection-timeout",
+    "Page Timeout",
+    "Host is down",
+)
 
 
 def classify_signal(rssi: int | None) -> str | None:
@@ -110,6 +124,8 @@ class BluetoothAudioManager:
         self.managed_devices: dict[str, BluezDevice] = {}
         self._web_server = None
         self.event_bus = EventBus()
+        self.link_diag = LinkDiagnostics(config, self.event_bus, self._broadcast_toast)
+        self._link_diag_task: asyncio.Task | None = None
         self._sink_poll_task: asyncio.Task | None = None
         self._rssi_poll_task: asyncio.Task | None = None
         self._connected_rssi: dict[str, int | None] = {}  # addr → last RSSI
@@ -119,11 +135,15 @@ class BluetoothAudioManager:
         # Sinks the 5 s poll last saw in state "running" — a second, independent
         # source for "is audio flowing" next to the PA event callbacks.
         self._poll_running_sinks: set[str] = set()
+        self.last_played_at: float = float("-inf")  # monotonic; keep-alive does not count
+        self.sink_names: set[str] = set()  # all Bluetooth sinks at the last poll
         self._pulse_down: bool = False  # PulseAudio lost, or not there yet at startup
         self._last_signaled_volume: dict[str, int] = {}  # addr → raw 0-127
-        self._last_pa_volume: dict[str, int] = {}  # addr → last PA vol% synced to MPD
+        self._last_pa_volume: dict[str, int] = {}  # addr → last PA vol% seen by the MPD sync
+        self._hw_volume_set_at: dict[str, float] = {}  # addr → monotonic time the app set it for MPD
         self._device_connect_time: dict[str, float] = {}  # addr → time.time()
         self._connecting: set[str] = set()  # addrs with connection in progress
+        self._unreachable: set[str] = set()  # addrs that dropped the link or did not answer
         self._suppress_reconnect: set[str] = set()  # addresses with user-initiated disconnect
         self._suppress_reconnect_at: dict[str, float] = {}  # addr → monotonic time flag was set
         self._a2dp_attempts: dict[str, int] = {}  # addr → consecutive A2DP activation failures
@@ -148,6 +168,7 @@ class BluetoothAudioManager:
         # Scanning state
         self._scanning: bool = False
         self._scan_task: asyncio.Task | None = None
+        self._scan_found: set[str] = set()  # unpaired addrs the last user scan found
         self._scan_resume: list[str] = []  # streams to restart when the scan ends
         self._scan_debounce_handle: asyncio.TimerHandle | None = None
         self._pending_toasts: list[dict] = []  # toasts queued before any WS client connects
@@ -751,7 +772,10 @@ class BluetoothAudioManager:
                             self.event_bus.emit("avrcp_event", entry)
                             # Sync volume to the device's MPD instance
                             mpd = self._mpd_instances.get(transport_addr)
-                            if mpd and mpd.is_running:
+                            if (
+                                mpd and mpd.is_running
+                                and not self._hw_volume_just_set(transport_addr)
+                            ):
                                 self._fire_and_forget(mpd.set_volume(vol_pct))
                         if "State" in changed:
                             state = changed["State"].value
@@ -769,6 +793,8 @@ class BluetoothAudioManager:
                         "BlueZ signal: %s.%s path=%s",
                         msg.interface, msg.member, msg.path,
                     )
+                    if msg.interface == "org.bluez.Device1" and msg.member == "Disconnected":
+                        self._on_disconnect_reason(msg.path, msg.body)
             return False  # don't consume
         self.bus.add_message_handler(_dbus_msg_handler)
 
@@ -1051,6 +1077,7 @@ class BluetoothAudioManager:
         # 10. Start periodic sink state polling
         self._sink_poll_task = asyncio.create_task(self._sink_poll_loop())
         self._rssi_poll_task = asyncio.create_task(self._rssi_refresh_loop())
+        self._link_diag_task = asyncio.create_task(self.link_diag.run())
 
         logger.info("Bluetooth Audio Manager started successfully")
 
@@ -1059,13 +1086,16 @@ class BluetoothAudioManager:
         logger.info("Shutting down Bluetooth Audio Manager...")
 
         # Stop sink and RSSI polling, and waiting for an adapter
-        for task in (self._sink_poll_task, self._rssi_poll_task, self._adapter_wait_task):
+        for task in (self._sink_poll_task, self._rssi_poll_task, self._adapter_wait_task,
+                     self._link_diag_task):
             if task and not task.done():
                 task.cancel()
                 try:
                     await task
                 except asyncio.CancelledError:
                     pass
+
+        await self.link_diag.stop()
 
         # Cancel any running scan
         if self._scan_task and not self._scan_task.done():
@@ -1223,6 +1253,7 @@ class BluetoothAudioManager:
             )
 
         self._scanning = True
+        self._scan_found.clear()
         self._scan_resume = playing
         self._last_rssi_refresh_start = time.time()
         self.event_bus.emit("scan_started", {"duration": duration})
@@ -1519,7 +1550,12 @@ class BluetoothAudioManager:
 
             if already_connected:
                 logger.info("Device %s already connected, calling connect() to ensure A2DP profiles", address)
-            await device.connect()
+            try:
+                await device.connect()
+            except DBusError as e:
+                if any(text in str(e) for text in _NO_ANSWER_ERRORS):
+                    self._set_unreachable(address, True)
+                raise
 
             self._broadcast_status(f"Waiting for services on {address}...")
             await device.wait_for_services(timeout=10)
@@ -1717,6 +1753,7 @@ class BluetoothAudioManager:
             return
 
         # Clean up all per-address tracking state
+        self._unreachable.discard(address)
         self._a2dp_attempts.pop(address, None)
         self._device_connect_time.pop(address, None)
         self._last_signaled_volume.pop(address, None)
@@ -1826,6 +1863,7 @@ class BluetoothAudioManager:
         self._suppress_reconnect.clear()
         self._a2dp_attempts.clear()
         self._connecting.clear()
+        self._unreachable.clear()
 
         self._broadcast_status(f"Cleared {total} device(s)")
         logger.info("clear_all_devices: removed %d device(s)", total)
@@ -1836,7 +1874,9 @@ class BluetoothAudioManager:
         if not self.adapter:
             return []  # still initializing
         # Get currently visible devices from BlueZ
-        discovered = await self.adapter.get_audio_devices(cod_fallback=cod_fallback)
+        discovered = await self.adapter.get_audio_devices(
+            cod_fallback=cod_fallback or bool(self._scan_found),
+        )
 
         # Another adapter (HA's, say) can hold its own copy of a speaker.  An
         # unpaired one is noise: pairing always uses the adapter in use.
@@ -1845,6 +1885,7 @@ class BluetoothAudioManager:
             d for d in discovered
             if d["adapter"] == in_use or d["paired"] or d["connected"]
         ]
+        discovered = self._only_scan_results(discovered)
         here = {d["address"] for d in discovered if d["adapter"] == in_use}
 
         # Merge with persistent store info
@@ -1933,7 +1974,57 @@ class BluetoothAudioManager:
             else:
                 device["rssi_stale"] = False
 
+            device["unreachable"] = (
+                addr in self._unreachable
+                and not device["connected"]
+                and not device["other_adapter"]
+            )
+
+        self._apply_friendly_names(discovered)
         return discovered
+
+    def _only_scan_results(self, devices: list[dict]) -> list[dict]:
+        """Leave out unpaired devices that no user scan has found.
+
+        The background signal scan makes BlueZ list whatever is nearby, and
+        BlueZ forgets it again soon after, so those would come and go.
+        """
+        def nearby(d: dict) -> bool:
+            return not (
+                d["paired"] or d["connected"] or self.store.get_device(d["address"])
+            )
+
+        present = {d["address"] for d in devices if nearby(d)}
+        if self._scanning:
+            self._scan_found |= present
+        else:
+            # Once BlueZ has dropped one, only another scan brings it back
+            self._scan_found &= present
+        return [d for d in devices if not nearby(d) or d["address"] in self._scan_found]
+
+    def _apply_friendly_names(self, devices: list[dict]) -> None:
+        """Show the user's name for a speaker in place of its Bluetooth name.
+
+        ``name`` is what every UI view displays; ``bt_name`` keeps the name
+        the speaker reports (or the one stored at pairing) and
+        ``friendly_name`` the user's own one ("" when none is set).
+        """
+        for device in devices:
+            bt_name = device.get("name", "")
+            friendly = self.store.get_friendly_name(device["address"])
+            device["bt_name"] = bt_name
+            device["friendly_name"] = friendly
+            if friendly:
+                device["name"] = friendly
+
+    async def set_friendly_name(self, address: str, name: str) -> str:
+        """Set or clear a speaker's friendly name and refresh the UI.
+
+        The MPD output name follows at the speaker's next MPD start.
+        """
+        result = await self.store.set_friendly_name(address, name)
+        await self._broadcast_devices()
+        return result
 
     async def get_audio_sinks(self) -> list[dict]:
         """List Bluetooth PulseAudio sinks."""
@@ -2238,6 +2329,11 @@ class BluetoothAudioManager:
                 self._poll_running_sinks = {
                     s["name"] for s in sinks if s.get("state") == "running"
                 }
+                self.sink_names = {s["name"] for s in sinks}
+                self.link_diag.note_sinks({
+                    s["name"]: self._speaker_label(s["name"])
+                    for s in sinks if s.get("state") != "suspended"
+                })
                 # Log sink count transitions
                 if len(sinks) != prev_sink_count:
                     names = [s["name"] for s in sinks] if sinks else []
@@ -2291,6 +2387,8 @@ class BluetoothAudioManager:
             # Its sinks are gone, so nothing will report that they stopped
             self._running_sinks.clear()
             self._poll_running_sinks = set()
+            self.sink_names = set()
+            self.link_diag.note_sinks({})
             self._last_sink_snapshot = "[]"
             self.event_bus.emit("sinks_changed", {"sinks": []})
         try:
@@ -2307,8 +2405,8 @@ class BluetoothAudioManager:
         return True
 
     async def _poll_bt_sinks(self) -> list[dict]:
-        """list_bt_sinks(), giving up on a PulseAudio that does not answer."""
-        task = asyncio.ensure_future(self.pulse.list_bt_sinks())
+        """_read_bt_sinks(), giving up on a PulseAudio that does not answer."""
+        task = asyncio.ensure_future(self._read_bt_sinks())
         try:
             done, _ = await asyncio.wait({task}, timeout=self.SINK_POLL_TIMEOUT)
             if not done:
@@ -2317,6 +2415,17 @@ class BluetoothAudioManager:
             return await task
         finally:
             task.cancel()  # only does something when we are cancelled ourselves
+
+    async def _read_bt_sinks(self) -> list[dict]:
+        """list_bt_sinks(), also noting whether real audio is playing."""
+        sinks = await self.pulse.list_bt_sinks()
+        for s in sinks:
+            if s.get("state") == "running" and (
+                self._addr_from_sink_name(s["name"]) not in self._keepalives
+                or not await self.pulse.only_keepalive_plays(s["name"])
+            ):
+                self.last_played_at = time.monotonic()
+        return sinks
 
     async def _restore_audio(self) -> None:
         """Set up speakers that are connected although PulseAudio was away.
@@ -2400,6 +2509,34 @@ class BluetoothAudioManager:
             if address not in seen:
                 del self._mpd_missing_since[address]
 
+    # -- Speakers that are off or out of range --
+
+    def _on_adapter_in_use(self, dbus_path: str) -> bool:
+        return dbus_path.startswith(f"{self._adapter_path}/")
+
+    def _on_disconnect_reason(self, dbus_path: str, body: list) -> None:
+        """BlueZ says why a link ended (Device1.Disconnected).
+
+        Local is our own doing, so the speaker is still on.  Timeout means it
+        went out of range or lost power, Remote that it hung up, which is what
+        switching it off looks like.
+        """
+        device = dbus_path.rsplit("/", 1)[-1]
+        if not device.startswith("dev_") or not self._on_adapter_in_use(dbus_path):
+            return
+        if body and body[0] in ("org.bluez.Reason.Timeout", "org.bluez.Reason.Remote"):
+            self._set_unreachable(device[4:].replace("_", ":").upper(), True)
+
+    def _set_unreachable(self, address: str, unreachable: bool) -> None:
+        """Note whether a speaker is off or out of range; update the UI on change."""
+        if unreachable == (address in self._unreachable):
+            return
+        if unreachable:
+            self._unreachable.add(address)
+        else:
+            self._unreachable.discard(address)
+        self._fire_and_forget(self._broadcast_devices(cod_fallback=self._scanning))
+
     # -- RSSI tracking (D-Bus discovery events + silent refresh bursts) --
 
     def _handle_rssi_update(self, dbus_path: str, rssi_variant) -> None:
@@ -2423,6 +2560,8 @@ class BluetoothAudioManager:
         if len(parts) < 2 or not parts[1].startswith("dev_"):
             return
         address = parts[1][4:].replace("_", ":").upper()
+        if self._on_adapter_in_use(dbus_path):
+            self._set_unreachable(address, False)  # heard, so it is on
         # During silent refresh bursts, only track devices we care about
         if not self._scanning:
             if address not in self._device_connect_time and address not in self.managed_devices:
@@ -2463,7 +2602,8 @@ class BluetoothAudioManager:
                 # minute (#319).  Connected BR/EDR-only speakers do not answer
                 # inquiries anyway, so the burst yields nothing for them.
                 # Two sources, so a missed PA event cannot re-enable it.
-                if self._audio_running():
+                # The user can allow it with "Scan while audio plays".
+                if self._audio_running() and not self.config.scan_while_playing:
                     logger.debug("RSSI refresh skipped: audio is running")
                     continue
 
@@ -2599,6 +2739,7 @@ class BluetoothAudioManager:
 
     def _on_device_connected(self, address: str) -> None:
         """Handle device connection event (D-Bus signal)."""
+        self._unreachable.discard(address)
         self._device_connect_time[address] = time.time()
         self._last_signaled_volume.pop(address, None)
         self._last_pa_volume.pop(address, None)
@@ -3475,13 +3616,33 @@ class BluetoothAudioManager:
             mpd = self._mpd_instances.get(addr)
             if mpd and mpd.is_running and self._last_pa_volume.get(addr) != volume:
                 self._last_pa_volume[addr] = volume
-                self._fire_and_forget(mpd.set_volume(volume))
+                if not self._hw_volume_just_set(addr):
+                    self._fire_and_forget(mpd.set_volume(volume))
+
+    HW_VOLUME_SETTLE = 1.0  # seconds a speaker may take to report the volume it was set to
+
+    def _hw_volume_just_set(self, address: str) -> bool:
+        """Whether a volume report is the echo of the app's own change.
+
+        Copying that to MPD would turn the sound down twice.
+        """
+        set_at = self._hw_volume_set_at.get(address, float("-inf"))
+        return time.monotonic() - set_at < self.HW_VOLUME_SETTLE
 
     @staticmethod
     def _addr_from_sink_name(sink_name: str) -> str:
         """Extract BT address from sink name like 'bluez_sink.XX_XX_XX_XX_XX_XX.a2dp_sink'."""
         parts = sink_name.split(".")
         return parts[1].replace("_", ":") if len(parts) >= 2 else ""
+
+    def _speaker_label(self, sink_name: str) -> str:
+        """A speaker's name as shown in the UI, for log lines."""
+        address = self._addr_from_sink_name(sink_name)
+        return (
+            self.store.get_friendly_name(address)
+            or (self.store.get_device(address) or {}).get("name")
+            or address
+        )
 
     def _is_avrcp_enabled(self, address: str) -> bool:
         """Check if AVRCP media buttons are enabled for a device."""
@@ -3786,6 +3947,20 @@ class BluetoothAudioManager:
             logger.debug("Could not read mpd_password from options: %s", e)
         return None
 
+    def _mpd_output_name(self, address: str) -> str:
+        """Name of the speaker's MPD audio output.
+
+        The user's friendly name if set; otherwise the device name plus the
+        last 5 characters of the MAC, to tell apart speakers that share a name.
+        """
+        friendly = self.store.get_friendly_name(address)
+        if friendly:
+            return friendly
+        device_info = self.store.get_device(address)
+        device_name = device_info["name"] if device_info else address
+        mac_suffix = address.replace(":", "")[-5:].upper()
+        return f"{device_name} ({mac_suffix})"
+
     async def _start_mpd_if_enabled(self, address: str) -> None:
         """Start a per-device MPD instance if mpd_enabled in its settings.
 
@@ -3831,12 +4006,7 @@ class BluetoothAudioManager:
             logger.warning("Cannot start MPD for %s: all 10 ports in use", address)
             return
 
-        # Auto-generate MPD name from device name + last 5 chars of MAC
-        # for disambiguation when multiple devices share the same name
-        device_info = self.store.get_device(address)
-        device_name = device_info["name"] if device_info else address
-        mac_suffix = address.replace(":", "")[-5:].upper()
-        mpd_name = f"{device_name} ({mac_suffix})"
+        mpd_name = self._mpd_output_name(address)
 
         mpd_password = self._get_mpd_password()
 
@@ -3854,8 +4024,6 @@ class BluetoothAudioManager:
             # Tell speaker we're Playing so it enables AVRCP volume buttons
             if self.media_player and self._is_avrcp_enabled(address):
                 self.media_player.set_playback_status("Playing")
-            # Sync volume: set hardware to 100% so MPD is the single volume
-            # control, or sync MPD to hardware if a stream is active.
             await self._init_mpd_volume(address, mpd, sink_name)
         except Exception as e:
             logger.warning("MPD start failed for %s: %s", address, e)
@@ -3871,8 +4039,9 @@ class BluetoothAudioManager:
 
         Makes MPD the single volume control — HA automations can then
         reliably set volume via ``media_player.volume_set`` before TTS.
-        If a stream IS active (e.g. add-on restarted mid-playback), sync
-        MPD volume to the current hardware level instead.
+        If a stream IS active (another player), the speaker is left alone.
+        MPD itself starts at 100% either way: its volume comes on top of the
+        speaker's.
         """
         if not self.pulse:
             return
@@ -3885,17 +4054,20 @@ class BluetoothAudioManager:
             current_vol, state = vol_state
             if state != "running":
                 # No active stream — safe to set hardware to configured level
+                self._last_pa_volume[address] = hw_vol
+                self._hw_volume_set_at[address] = time.monotonic()
                 await self.pulse.set_sink_volume(sink_name, hw_vol)
+                self._hw_volume_set_at[address] = time.monotonic()
                 logger.info(
                     "Hardware volume set to %d%% for %s (was %d%%, state=%s)",
                     hw_vol, address, current_vol, state,
                 )
             else:
-                # Stream active — sync MPD to current hardware volume
-                await mpd.set_volume(current_vol)
+                # Known already, so the next event does not copy it to MPD
+                self._last_pa_volume[address] = current_vol
                 logger.info(
-                    "MPD initial volume synced to hardware: %d%% for %s",
-                    current_vol, address,
+                    "Hardware volume of %s left at %d%%: something is playing",
+                    address, current_vol,
                 )
         except Exception as e:
             logger.debug("MPD volume init for %s failed: %s", address, e)

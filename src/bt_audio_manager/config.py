@@ -26,6 +26,7 @@ _SETTINGS_KEYS = {
     "reconnect_interval_seconds",
     "reconnect_max_backoff_seconds",
     "scan_duration_seconds",
+    "scan_while_playing",
 }
 
 
@@ -39,10 +40,12 @@ class AppConfig:
     # From settings.json (app UI)
     bt_adapter: str = "auto"
     last_adapter: str = ""  # MAC used last time; reveals a swap in "auto" mode
+    log_level_before_diag: str = ""  # Supervisor log level that Link diagnostics replaced
     auto_reconnect: bool = True
     reconnect_interval_seconds: int = 30
     reconnect_max_backoff_seconds: int = 300
     scan_duration_seconds: int = 30
+    scan_while_playing: bool = False  # signal scan during playback (#319)
 
     @property
     def bt_adapter_is_mac(self) -> bool:
@@ -62,6 +65,7 @@ class AppConfig:
             "reconnect_interval_seconds": self.reconnect_interval_seconds,
             "reconnect_max_backoff_seconds": self.reconnect_max_backoff_seconds,
             "scan_duration_seconds": self.scan_duration_seconds,
+            "scan_while_playing": self.scan_while_playing,
         }
 
     def save_settings(self) -> None:
@@ -70,6 +74,7 @@ class AppConfig:
         data = {
             "bt_adapter": self.bt_adapter,
             "last_adapter": self.last_adapter,
+            "log_level_before_diag": self.log_level_before_diag,
             **self.runtime_settings,
         }
         path.write_text(json.dumps(data, indent=2))
@@ -103,10 +108,12 @@ class AppConfig:
                 settings = json.loads(settings_path.read_text())
                 config.bt_adapter = settings.get("bt_adapter", "auto")
                 config.last_adapter = settings.get("last_adapter") or ""
+                config.log_level_before_diag = settings.get("log_level_before_diag") or ""
                 config.auto_reconnect = settings.get("auto_reconnect", True)
                 config.reconnect_interval_seconds = settings.get("reconnect_interval_seconds", 30)
                 config.reconnect_max_backoff_seconds = settings.get("reconnect_max_backoff_seconds", 300)
                 config.scan_duration_seconds = settings.get("scan_duration_seconds", 30)
+                config.scan_while_playing = settings.get("scan_while_playing", False)
                 logger.info("Loaded settings from %s", SETTINGS_PATH)
                 return config
             except (json.JSONDecodeError, KeyError) as e:

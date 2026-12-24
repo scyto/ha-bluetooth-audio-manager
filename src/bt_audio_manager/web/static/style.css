@@ -349,6 +349,21 @@ h1, h2, h3, h4, h5, h6 {
   transition: opacity 0.6s ease;
 }
 
+/* Not connected: everything steps back except the badge saying why, the
+   menu and the Connect button, which still work. */
+.device-card.device-dimmed .card-title,
+.device-card.device-dimmed .card-body > :not(.device-slot-header, .device-actions) {
+  opacity: 0.45;
+  transition: opacity var(--transition-base);
+}
+
+.device-group-heading {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--bs-secondary-color);
+  margin: 0.5rem 0 0;
+}
+
 .device-card .card-title {
   font-size: 1rem;
   font-weight: 600;
@@ -356,7 +371,13 @@ h1, h2, h3, h4, h5, h6 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: calc(100% - 130px);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.device-slot-header > div {
+  flex-shrink: 0;
+  margin-left: 0.5rem;
 }
 
 /* Kebab dropdown on device cards */
@@ -456,6 +477,11 @@ h1, h2, h3, h4, h5, h6 {
   margin-bottom: 0.25rem;
 }
 
+/* Row 6b: link diagnostics (only while switched on) */
+.device-link-diag {
+  margin-bottom: 0.25rem;
+}
+
 /* Row 7: feature badges (conditional, no fixed height) */
 .device-slot-features {
   margin-top: 0.25rem;
@@ -480,6 +506,7 @@ h1, h2, h3, h4, h5, h6 {
 .badge-connected { background-color: var(--accent-success) !important; }
 .badge-paired { background-color: var(--accent-warning) !important; }
 .badge-discovered { background-color: var(--bs-secondary) !important; }
+.badge-inactive { background-color: var(--bs-secondary) !important; }
 
 .device-card .badge {
   font-size: 0.7rem;
@@ -517,6 +544,13 @@ h1, h2, h3, h4, h5, h6 {
 /* ============================================
    Events Log
    ============================================ */
+
+/* prependRow() in app.js holds the reading position; the browser doing it too
+   would move the rows twice. */
+.events-log-container,
+.logs-container {
+  overflow-anchor: none;
+}
 
 .events-log-container {
   max-height: calc(100vh - 200px);

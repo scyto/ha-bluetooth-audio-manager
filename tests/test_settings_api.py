@@ -1,4 +1,4 @@
-"""PUT /api/settings must act on Auto Reconnect, not just record it.
+"""PUT /api/settings must act on Force Reconnection, not just record it.
 
 Cancelling in-flight reconnects is only useful if something actually calls it.
 This covers the wiring between the settings endpoint and ReconnectService, so a
@@ -67,6 +67,19 @@ class SettingsAutoReconnectTest(AioHTTPTestCase):
         self.manager.reconnect_service = None
         resp = await self.client.put("/api/settings", json={"auto_reconnect": False})
         self.assertEqual(resp.status, 200)
+
+    async def test_scan_while_playing_is_applied(self):
+        self.manager.config.scan_while_playing = False
+        resp = await self.client.put("/api/settings", json={"scan_while_playing": True})
+        self.assertEqual(resp.status, 200)
+        self.assertIs(self.manager.config.scan_while_playing, True)
+        self.manager.config.save_settings.assert_called_once()
+
+    async def test_scan_while_playing_must_be_a_boolean(self):
+        self.manager.config.scan_while_playing = False
+        resp = await self.client.put("/api/settings", json={"scan_while_playing": "yes"})
+        self.assertEqual(resp.status, 400)
+        self.assertIs(self.manager.config.scan_while_playing, False)
 
     async def test_rejects_out_of_range_values(self):
         resp = await self.client.put(

@@ -105,7 +105,7 @@ Configuration options and per-device settings are documented in the
 
 Everything the web UI does is a REST call, and Home Assistant can make those calls itself — so you
 can connect a speaker from an automation, a script, a schedule, or a dashboard button. This is the
-usual way to keep **Auto Reconnect** turned off (so the add-on stops competing with a phone for the
+usual way to keep **Force Reconnection** turned off (so the add-on stops competing with a phone for the
 speaker) while still connecting on demand.
 
 No port forwarding and no API token are needed — HA reaches the add-on over its internal network.

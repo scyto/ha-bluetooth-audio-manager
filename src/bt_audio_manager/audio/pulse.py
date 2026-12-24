@@ -14,7 +14,11 @@ from collections.abc import Awaitable, Callable
 import pulsectl
 from pulsectl_asyncio import PulseAsync
 
+from .keepalive import CLIENT_NAME as KEEPALIVE_CLIENT
+
 logger = logging.getLogger(__name__)
+
+PA_SINK_FLAT_VOLUME = 0x40  # pa_sink_flags_t; not in pulsectl
 
 # Known PulseAudio server addresses in HAOS (tried in order).
 # The Supervisor mounts the audio socket at /run/audio/ when audio: true.
@@ -448,6 +452,15 @@ class PulseAudioManager:
                 )
         return bt_sinks
 
+    async def only_keepalive_plays(self, sink_name: str) -> bool:
+        """Whether nothing but the app's inaudible keep-alive plays on a sink."""
+        sink = await self._pulse.get_sink_by_name(sink_name)
+        return all(
+            stream.corked or stream.proplist.get("application.name") == KEEPALIVE_CLIENT
+            for stream in await self._pulse.sink_input_list()
+            if stream.sink == sink.index
+        )
+
     async def wait_for_bt_sink(
         self,
         address: str,
@@ -864,8 +877,13 @@ class PulseAudioManager:
             sink = await self._pulse.sink_info(stream.sink)
             if not sink.name.lower().startswith("bluez_sink."):
                 return False
-            await self._pulse.volume_set_all_chans(stream, 1.0)
-            logger.info("MPD stream volume set to 100%% on %s", sink.name)
+            # Where PulseAudio uses "flat volumes" (HAOS does, for speakers
+            # without their own volume control), a stream louder than the sink
+            # raises the sink to its level.  Full volume is then the sink's.
+            flat = sink.flags & PA_SINK_FLAT_VOLUME
+            volume = sink.volume.value_flat if flat else 1.0
+            await self._pulse.volume_set_all_chans(stream, volume)
+            logger.info("MPD stream volume set to %d%% on %s", round(volume * 100), sink.name)
             return True
         except Exception as e:
             logger.debug("Failed to normalize new MPD stream %d: %s", stream_index, e)

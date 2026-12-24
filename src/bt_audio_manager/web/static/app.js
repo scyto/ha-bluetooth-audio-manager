@@ -426,18 +426,59 @@ function renderAddDeviceTile() {
   }
 }
 
+// Paired and stored speakers, as opposed to ones a scan has just found
+function isKnownDevice(d) {
+  return !!(d.paired || d.stored || d.connected);
+}
+
+let linkDiag = null; // last link_diagnostics state from the server
+
+/** Link state for the card of the speaker behind this sink ("" = show nothing). */
+function linkDiagText(diag, sinkName) {
+  if (!diag || !diag.enabled || !diag.sinks.includes(sinkName)) return "";
+  const parts = [];
+  if (diag.bitpool != null) {
+    parts.push(`Quality ${diag.bitpool}${diag.bitpool_max ? `/${diag.bitpool_max}` : ""}`);
+  }
+  const n = diag.skips;
+  parts.push(n
+    ? `${n} ${n === 1 ? "skip" : "skips"} in the last minute (${(diag.skipped_ms / 1000).toFixed(2)} s lost)`
+    : "No skips in the last minute");
+  if (diag.sinks.length > 1) parts.push(`all ${diag.sinks.length} speakers together`);
+  return parts.join(" \u00b7 ");
+}
+
+/** Update the cards in place: rebuilding them every second would close open menus. */
+function updateLinkDiag() {
+  document.querySelectorAll(".device-link-diag").forEach((el) => {
+    const text = linkDiagText(linkDiag, el.dataset.sink);
+    el.querySelector("span").textContent = text;
+    el.classList.toggle("d-none", !text);
+  });
+}
+
 function buildDeviceCard(d) {
   // --- Status badge ---
+  const isOff = !!d.unreachable && !d.connected && isKnownDevice(d);
+  // A copy on another adapter keeps "Paired": it is not ours to connect
+  const isDisconnected = !!d.paired && !d.connected && !isOff && !d.other_adapter;
+  const isDimmed = isOff || isDisconnected;
   const badgeClass = d.connected
     ? "badge-connected"
-    : d.paired
-      ? "badge-paired"
-      : "badge-discovered";
+    : isDimmed
+      ? "badge-inactive"
+      : d.paired
+        ? "badge-paired"
+        : "badge-discovered";
   const statusText = d.connected
     ? "Connected"
-    : d.paired
-      ? "Paired"
-      : "Discovered";
+    : isOff
+      ? "Off / out of range"
+      : isDisconnected
+        ? "Disconnected"
+        : d.paired
+          ? "Paired"
+          : "Discovered";
   const safeAdapter = safeJsString(d.adapter || "");
 
   // --- Kebab menu (paired/stored only) ---
@@ -456,6 +497,8 @@ function buildDeviceCard(d) {
     const mpdHwVolume = Number(d.mpd_hw_volume ?? 100) || 0;
     const avrcpEnabled = !!(d.avrcp_enabled ?? true);
     const safeName = safeJsString(d.name);
+    const safeFriendly = safeJsString(d.friendly_name || "");
+    const safeBtName = safeJsString(d.bt_name || d.name);
     const safeAddr = safeJsString(d.address);
     const uuidsJson = safeJsString(JSON.stringify(d.uuids || []));
     kebab = `
@@ -465,7 +508,7 @@ function buildDeviceCard(d) {
           <i class="fas fa-ellipsis-v"></i>
         </button>
         <ul class="dropdown-menu dropdown-menu-end">
-          ${d.leftover ? "" : `<li><a class="dropdown-item" href="#" onclick="openDeviceSettings('${safeAddr}', '${safeName}', '${audioProfile}', '${idleMode}', '${kaMethod}', ${powerSaveDelay}, ${autoDisconnectMinutes}, ${mpdEnabled}, '${mpdPort}', ${mpdHwVolume}, ${avrcpEnabled}, '${uuidsJson}'); return false;">
+          ${d.leftover ? "" : `<li><a class="dropdown-item" href="#" onclick="openDeviceSettings('${safeAddr}', '${safeName}', '${audioProfile}', '${idleMode}', '${kaMethod}', ${powerSaveDelay}, ${autoDisconnectMinutes}, ${mpdEnabled}, '${mpdPort}', ${mpdHwVolume}, ${avrcpEnabled}, '${uuidsJson}', '${safeFriendly}', '${safeBtName}'); return false;">
             <i class="fas fa-cog me-2"></i>Settings
           </a></li>`}
           ${d.connected && !d.leftover ? `<li><a class="dropdown-item" href="#" onclick="forceReconnectDevice('${safeAddr}'); return false;">
@@ -529,10 +572,15 @@ function buildDeviceCard(d) {
       const vol = matchedSink.mute ? "Muted" : `${matchedSink.volume}%`;
       const stateMap = { running: "Streaming", idle: "Idle", suspended: "Suspended" };
       const stateLabel = stateMap[matchedSink.state] || matchedSink.state;
+      const diagText = linkDiagText(linkDiag, matchedSink.name);
       sinkHtml = `
         <div class="device-slot-sink small text-muted">
           <i class="fas fa-music me-1"></i>${audioParts.length ? escapeHtml(audioParts.join(" / ")) + " &middot; " : ""}${escapeHtml(vol)}
           <span class="badge bg-secondary ms-1">${escapeHtml(stateLabel)}</span>
+        </div>
+        <div class="device-link-diag small text-muted${diagText ? "" : " d-none"}" data-sink="${escapeAttr(matchedSink.name)}"
+             title="How well the Bluetooth link keeps up. Skips are audio thrown away because the link was too slow.">
+          <i class="fas fa-wave-square me-1"></i><span>${escapeHtml(diagText)}</span>
         </div>
       `;
     }
@@ -575,7 +623,15 @@ function buildDeviceCard(d) {
     `;
   }
 
-  const staleClass = d._stale ? " device-stale" : "";
+  const staleClass = d._stale ? " device-stale" : isDimmed ? " device-dimmed" : "";
+
+  // A friendly name replaces d.name; keep the speaker's own Bluetooth name
+  // visible (meta line + tooltip) so it can still be matched to the device.
+  const hasFriendly = !!d.friendly_name && !!d.bt_name && d.bt_name !== d.name;
+  const nameTitle = hasFriendly ? `${d.name} (Bluetooth: ${d.bt_name})` : d.name;
+  const btNameHtml = hasFriendly
+    ? `<span title="Bluetooth name">${escapeHtml(d.bt_name)}</span> · `
+    : "";
 
   // --- Single unified template ---
   // Every card renders every slot; empty slots use fixed-height placeholders
@@ -585,14 +641,14 @@ function buildDeviceCard(d) {
       <div class="card device-card h-100${staleClass}">
         <div class="card-body">
           <div class="device-slot-header">
-            <h5 class="card-title mb-0" title="${escapeAttr(d.name)}">${escapeHtml(d.name)}</h5>
+            <h5 class="card-title mb-0" title="${escapeAttr(nameTitle)}">${escapeHtml(d.name)}</h5>
             <div class="d-flex align-items-center gap-1">
               <span class="badge ${badgeClass}">${statusText}</span>
               ${kebab}
             </div>
           </div>
           <div class="device-slot-badges">${buildCapBadges(d)}</div>
-          <div class="device-slot-meta device-meta-text font-monospace text-muted">${escapeHtml(d.address)}${rssiHtml}${d.adapter ? ` on ${escapeHtml(d.adapter)}` : ""}</div>
+          <div class="device-slot-meta device-meta-text font-monospace text-muted">${btNameHtml}${escapeHtml(d.address)}${rssiHtml}${d.adapter ? ` on ${escapeHtml(d.adapter)}` : ""}</div>
           <div class="device-slot-profiles device-meta-text">${profilesHtml}</div>
           ${signalHtml}
           ${sinkHtml}
@@ -615,7 +671,15 @@ function renderDevices(devices) {
     return;
   }
 
-  grid.innerHTML = devices.map((d) => buildDeviceCard(d)).join("");
+  // Known speakers keep their own rows; scan results start a new one below
+  const known = devices.filter(isKnownDevice);
+  const nearby = devices.filter((d) => !isKnownDevice(d));
+  const nearbyHeading = nearby.length
+    ? '<div class="col-12"><h3 class="device-group-heading">Nearby</h3></div>'
+    : "";
+  grid.innerHTML = known.map(buildDeviceCard).join("")
+    + nearbyHeading
+    + nearby.map(buildDeviceCard).join("");
 }
 
 function renderSinks(sinks) {
@@ -715,6 +779,15 @@ async function loadAdapters() {
 const MAX_EVENT_ENTRIES = 100;
 let eventCount = 0;
 
+/** Add a row above the others. Unless the view follows the newest row, the rows
+ *  being read stay where they are on screen. */
+function prependRow(container, row, follow) {
+  const height = container.scrollHeight;
+  container.prepend(row);
+  if (follow) container.scrollTop = 0;
+  else container.scrollTop += container.scrollHeight - height;
+}
+
 function appendEventEntry(type, html) {
   const log = $("#events-log");
 
@@ -725,18 +798,15 @@ function appendEventEntry(type, html) {
   const entry = document.createElement("div");
   entry.className = "event-entry";
   entry.innerHTML = html;
-  log.appendChild(entry);
+  prependRow(log, entry, log.scrollTop === 0);
 
   // Trim old entries
   while (log.children.length > MAX_EVENT_ENTRIES) {
-    log.removeChild(log.firstChild);
+    log.removeChild(log.lastChild);
   }
 
   eventCount = log.children.length;
   $("#events-count").textContent = eventCount;
-
-  // Auto-scroll
-  log.scrollTop = log.scrollHeight;
 }
 
 function eventTime(data) {
@@ -898,17 +968,16 @@ function renderSingleLogEntry(entry, isNew) {
     + `<span class="log-logger">${escapeHtml(logger)}</span>`
     + `<span class="log-message">${escapeHtml(entry.message)}</span>`;
 
-  container.appendChild(el);
+  if (isNew) {
+    const autoScroll = $("#log-auto-scroll");
+    prependRow(container, el, !autoScroll || autoScroll.checked);
+  } else {
+    container.prepend(el);
+  }
 
   // Trim displayed entries
   while (container.children.length > MAX_LOG_ENTRIES) {
-    container.removeChild(container.firstChild);
-  }
-
-  // Auto-scroll
-  const autoScroll = $("#log-auto-scroll");
-  if (autoScroll && autoScroll.checked) {
-    container.scrollTop = container.scrollHeight;
+    container.removeChild(container.lastChild);
   }
 }
 
@@ -937,12 +1006,7 @@ function renderAllFilteredLogs() {
   }
 
   updateLogsCount();
-
-  // Scroll to bottom
-  const autoScroll = $("#log-auto-scroll");
-  if (autoScroll && autoScroll.checked) {
-    container.scrollTop = container.scrollHeight;
-  }
+  container.scrollTop = 0;
 }
 
 function updateLogsCount() {
@@ -1118,17 +1182,37 @@ async function doAdapterSwitch(adapterMac, displayLabel, clean) {
 // Section 11b: Add-on Settings Modal
 // ============================================
 
+let _linkDiagWasOn = false;
+
 async function openSettingsModal() {
   try {
     const data = await apiGet("/api/settings");
     $("#setting-auto-reconnect").checked = data.auto_reconnect;
+    toggleReconnectOptions();
     $("#setting-reconnect-interval").value = data.reconnect_interval_seconds;
     $("#setting-reconnect-max-backoff").value = data.reconnect_max_backoff_seconds;
     $("#setting-scan-duration").value = data.scan_duration_seconds;
+    $("#setting-scan-while-playing").checked = data.scan_while_playing;
+    // Asks the Supervisor, so it can fail without the other settings failing
+    const diagToggle = $("#setting-link-diagnostics");
+    diagToggle.checked = false;
+    diagToggle.disabled = true;
+    try {
+      const diag = await apiGet("/api/link-diagnostics");
+      diagToggle.checked = !!diag.enabled;
+      diagToggle.disabled = diag.enabled == null;
+    } catch { /* stays disabled */ }
+    _linkDiagWasOn = diagToggle.checked;
     new bootstrap.Modal("#settingsModal").show();
   } catch (e) {
     showToast(`Failed to load settings: ${e.message}`, "error");
   }
+}
+
+/** The interval and backoff do nothing while Force Reconnection is off. */
+function toggleReconnectOptions() {
+  const off = !$("#setting-auto-reconnect").checked;
+  document.querySelectorAll(".reconnect-option").forEach((el) => el.classList.toggle("d-none", off));
 }
 
 async function saveSettings() {
@@ -1137,9 +1221,15 @@ async function saveSettings() {
     reconnect_interval_seconds: parseInt($("#setting-reconnect-interval").value, 10),
     reconnect_max_backoff_seconds: parseInt($("#setting-reconnect-max-backoff").value, 10),
     scan_duration_seconds: parseInt($("#setting-scan-duration").value, 10),
+    scan_while_playing: $("#setting-scan-while-playing").checked,
   };
   try {
     await apiPut("/api/settings", settings);
+    const diagToggle = $("#setting-link-diagnostics");
+    if (!diagToggle.disabled && diagToggle.checked !== _linkDiagWasOn) {
+      await apiPut("/api/link-diagnostics", { enabled: diagToggle.checked });
+      _linkDiagWasOn = diagToggle.checked;
+    }
     showToast("Settings saved", "success");
     bootstrap.Modal.getInstance($("#settingsModal"))?.hide();
   } catch (e) {
@@ -1153,10 +1243,14 @@ async function saveSettings() {
 
 let _settingsAddress = null;
 
-function openDeviceSettings(address, name, audioProfile, idleMode, kaMethod, powerSaveDelay, autoDisconnectMinutes, mpdEnabled, mpdPort, mpdHwVolume, avrcpEnabled, uuidsJson) {
+function openDeviceSettings(address, name, audioProfile, idleMode, kaMethod, powerSaveDelay, autoDisconnectMinutes, mpdEnabled, mpdPort, mpdHwVolume, avrcpEnabled, uuidsJson, friendlyName, btName) {
   _settingsAddress = address;
   $("#device-settings-name").textContent = name;
-  $("#device-settings-address").textContent = address;
+  $("#device-settings-address").textContent = btName && btName !== name
+    ? `${address} · ${btName}` : address;
+  const friendlyInput = $("#setting-friendly-name");
+  friendlyInput.value = friendlyName || "";
+  friendlyInput.placeholder = btName || name || "";
 
   // Parse UUIDs once — used by both Audio Profile and AVRCP sections
   const uuids = typeof uuidsJson === "string" ? JSON.parse(uuidsJson) : (uuidsJson || []);
@@ -1313,6 +1407,8 @@ async function saveDeviceSettings() {
     power_save_delay: parseInt($("#setting-power-save-delay").value, 10) || 0,
     auto_disconnect_minutes: parseInt($("#setting-auto-disconnect-minutes").value, 10) || 30,
     mpd_enabled: $("#setting-mpd-enabled").checked,
+    // Empty clears the name and falls back to the Bluetooth name
+    friendly_name: $("#setting-friendly-name").value.trim(),
   };
   // Include MPD config when enabled
   if (settings.mpd_enabled) {
@@ -1393,6 +1489,10 @@ function connectWebSocket() {
         break;
       case "avrcp_event":
         appendAvrcpEvent(msg);
+        break;
+      case "link_diagnostics":
+        linkDiag = msg;
+        updateLinkDiag();
         break;
       case "log_entry":
         appendLogEntry(msg);
@@ -1482,13 +1582,13 @@ const DEVICE_STALE_MS = 20000;       // Keep disappeared devices visible for 20s
 let _staleCleanupTimer = null;
 
 function _sortDevicesStable(devices) {
-  // Priority: connected (0) > paired/stored (1) > discovered (2), then by address
-  const priority = (d) => d.connected ? 0 : (d.paired || d.stored) ? 1 : 2;
-  return devices.slice().sort((a, b) => {
-    const pa = priority(a), pb = priority(b);
-    if (pa !== pb) return pa - pb;
-    return a.address.localeCompare(b.address);
-  });
+  // Known speakers first, then by the name on the card. Never by connection
+  // state: a card must not move when its speaker connects or drops.
+  return devices.slice().sort((a, b) =>
+    isKnownDevice(b) - isKnownDevice(a)
+    || (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base", numeric: true })
+    || a.address.localeCompare(b.address)
+    || (a.adapter || "").localeCompare(b.adapter || ""));
 }
 
 // Wrap renderDevices to cache, debounce removal, and stabilize sort order

@@ -100,6 +100,7 @@ class RssiBurstTest(unittest.IsolatedAsyncioTestCase):
 
     async def _one_cycle(self, *, running_sinks):
         manager = BluetoothAudioManager.__new__(BluetoothAudioManager)
+        manager.config = MagicMock(scan_while_playing=False)
         manager._adapter_lost = False
         manager._adapter_unpaired = False
         manager.RSSI_REFRESH_INTERVAL = 0

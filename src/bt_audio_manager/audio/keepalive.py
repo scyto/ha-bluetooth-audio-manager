@@ -18,6 +18,7 @@ import struct
 
 logger = logging.getLogger(__name__)
 
+CLIENT_NAME = "Bluetooth Audio Manager keep-alive"  # tells its stream from real audio
 SAMPLE_RATE = 44100
 CHANNELS = 1
 STREAM_DURATION = 1.0  # seconds per burst
@@ -69,6 +70,7 @@ class KeepAliveService:
                     proc = await asyncio.create_subprocess_exec(
                         "pacat",
                         "--device", self._target_sink,
+                        f"--client-name={CLIENT_NAME}",
                         "--format=s16le",
                         f"--rate={SAMPLE_RATE}",
                         f"--channels={CHANNELS}",
