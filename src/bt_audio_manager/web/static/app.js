@@ -779,6 +779,15 @@ async function loadAdapters() {
 const MAX_EVENT_ENTRIES = 100;
 let eventCount = 0;
 
+/** Add a row above the others. Unless the view follows the newest row, the rows
+ *  being read stay where they are on screen. */
+function prependRow(container, row, follow) {
+  const height = container.scrollHeight;
+  container.prepend(row);
+  if (follow) container.scrollTop = 0;
+  else container.scrollTop += container.scrollHeight - height;
+}
+
 function appendEventEntry(type, html) {
   const log = $("#events-log");
 
@@ -789,18 +798,15 @@ function appendEventEntry(type, html) {
   const entry = document.createElement("div");
   entry.className = "event-entry";
   entry.innerHTML = html;
-  log.appendChild(entry);
+  prependRow(log, entry, log.scrollTop === 0);
 
   // Trim old entries
   while (log.children.length > MAX_EVENT_ENTRIES) {
-    log.removeChild(log.firstChild);
+    log.removeChild(log.lastChild);
   }
 
   eventCount = log.children.length;
   $("#events-count").textContent = eventCount;
-
-  // Auto-scroll
-  log.scrollTop = log.scrollHeight;
 }
 
 function eventTime(data) {
@@ -962,17 +968,16 @@ function renderSingleLogEntry(entry, isNew) {
     + `<span class="log-logger">${escapeHtml(logger)}</span>`
     + `<span class="log-message">${escapeHtml(entry.message)}</span>`;
 
-  container.appendChild(el);
+  if (isNew) {
+    const autoScroll = $("#log-auto-scroll");
+    prependRow(container, el, !autoScroll || autoScroll.checked);
+  } else {
+    container.prepend(el);
+  }
 
   // Trim displayed entries
   while (container.children.length > MAX_LOG_ENTRIES) {
-    container.removeChild(container.firstChild);
-  }
-
-  // Auto-scroll
-  const autoScroll = $("#log-auto-scroll");
-  if (autoScroll && autoScroll.checked) {
-    container.scrollTop = container.scrollHeight;
+    container.removeChild(container.lastChild);
   }
 }
 
@@ -1001,12 +1006,7 @@ function renderAllFilteredLogs() {
   }
 
   updateLogsCount();
-
-  // Scroll to bottom
-  const autoScroll = $("#log-auto-scroll");
-  if (autoScroll && autoScroll.checked) {
-    container.scrollTop = container.scrollHeight;
-  }
+  container.scrollTop = 0;
 }
 
 function updateLogsCount() {

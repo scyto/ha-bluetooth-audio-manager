@@ -115,15 +115,17 @@ Event types:
 - **Transport** — A2DP transport volume events from speakers without AVRCP
   (e.g. initial volume on connect)
 
-The view keeps the most recent 100 events and has a **Clear** button.
+The newest event is at the top. The view keeps the most recent 100 events and
+has a **Clear** button.
 
 ### Logs view
 
-A live-streaming log viewer with:
+A live-streaming log viewer, newest entry at the top, with:
 
 - **Level filter** dropdown — All Levels, Debug, Info, Warning, Error
 - **Search** input — filters by message text (supports regex)
-- **Auto-scroll** toggle — keeps the view pinned to the latest entry
+- **Auto-scroll** toggle — jumps back to the top for each new entry; switch it
+  off to read older entries without the list moving
 - **Live** toggle — pause or resume log streaming
 - **Log count** badge
 

@@ -883,8 +883,9 @@ paths:
 
         On connect, the server replays current state before switching to live
         events: `devices_changed`, `sinks_changed`, `scan_state`,
-        `adapter_problem`, `link_diagnostics`, then buffered `mpris_command`, `avrcp_event`, and `log_entry` entries, then any
-        pending `toast`.
+        `adapter_problem`, `link_diagnostics`, then buffered `mpris_command` and
+        `avrcp_event` entries together in time order, then buffered `log_entry`
+        entries, oldest first, then any pending `toast`.
 
         Every message is a JSON object with a `type` field:
 

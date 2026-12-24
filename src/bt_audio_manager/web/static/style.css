@@ -545,6 +545,13 @@ h1, h2, h3, h4, h5, h6 {
    Events Log
    ============================================ */
 
+/* prependRow() in app.js holds the reading position; the browser doing it too
+   would move the rows twice. */
+.events-log-container,
+.logs-container {
+  overflow-anchor: none;
+}
+
 .events-log-container {
   max-height: calc(100vh - 200px);
   overflow-y: auto;
