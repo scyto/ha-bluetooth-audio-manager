@@ -321,48 +321,58 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0  # to tell which of two dev commits is newer
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Sync dev metadata from dev branch and set version
-        run: |
-          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
-          # Fetch dev metadata from the dev branch so config, apparmor, etc.
-          # propagate to main (HAOS Supervisor reads these from main)
-          git fetch origin dev --depth=1
-          git show origin/dev:bluetooth_audio_manager_dev/config.yaml > bluetooth_audio_manager_dev/config.yaml
-          git show origin/dev:bluetooth_audio_manager_dev/apparmor.txt > bluetooth_audio_manager_dev/apparmor.txt
-          # Override version with the build SHA
-          sed -i "s/^version: .*/version: \"sha-${SHORT_SHA}\"/" bluetooth_audio_manager_dev/config.yaml
-          echo "Synced bluetooth_audio_manager_dev/ metadata from dev:"
-          cat bluetooth_audio_manager_dev/config.yaml
-
-      - name: Create PR for version update
+      # Builds of merges made close together finish in any order, and each one
+      # edits the same line.  So never replace a newer build's version, and
+      # start over when another job got in between.
+      - name: Update version through a PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.sha }}
         run: |
-          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
-          BRANCH="chore/dev-version-sha-${SHORT_SHA}"
-
+          DIR=bluetooth_audio_manager_dev
+          VERSION="sha-${SHA::7}"
+          BRANCH="chore/dev-version-${VERSION}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add bluetooth_audio_manager_dev/config.yaml bluetooth_audio_manager_dev/apparmor.txt
-          if git diff --staged --quiet; then
-            echo "No version change needed"
-            exit 0
-          fi
 
-          # Close any stale dev-version PRs
-          gh pr list --state open --json number,headRefName --jq '.[] | select(.headRefName | startswith("chore/dev-version-")) | .number' | \
-            xargs -I {} gh pr close {} --delete-branch 2>/dev/null || true
+          for attempt in 1 2 3 4 5 6; do
+            if [ "$attempt" -gt 1 ]; then
+              sleep $((RANDOM % 10 + 5))
+            fi
+            git fetch -q origin main dev
 
-          git checkout -b "$BRANCH"
-          git commit -m "chore: update dev app version to sha-${SHORT_SHA}"
-          git push --force origin "$BRANCH"
+            CURRENT=$(git show "origin/main:$DIR/config.yaml" | sed -n 's/^version: "sha-\(.*\)"$/\1/p')
+            if [ -n "$CURRENT" ] && git merge-base --is-ancestor "$SHA" "$CURRENT" 2>/dev/null; then
+              echo "main already offers sha-$CURRENT, which includes $VERSION"
+              exit 0
+            fi
 
-          gh pr create \
-            --base main \
-            --head "$BRANCH" \
-            --title "chore: update dev app version to sha-${SHORT_SHA}" \
-            --body "Automated dev version bump after successful dev build."
+            # Copy the dev metadata too: HAOS Supervisor reads it from main
+            git checkout -q -B "$BRANCH" origin/main
+            for file in config.yaml apparmor.txt; do
+              git show "$SHA:$DIR/$file" > "$DIR/$file"
+            done
+            sed -i "s/^version: .*/version: \"$VERSION\"/" "$DIR/config.yaml"
+            git add "$DIR/config.yaml" "$DIR/apparmor.txt"
 
-          gh pr merge "$BRANCH" --squash --delete-branch
+            # Close any stale dev-version PRs
+            gh pr list --state open --json number,headRefName --jq '.[] | select(.headRefName | startswith("chore/dev-version-")) | .number' | \
+              xargs -I {} gh pr close {} --delete-branch 2>/dev/null || true
+
+            if git commit -q -m "chore: update dev app version to $VERSION" \
+              && git push --force origin "$BRANCH" \
+              && gh pr create \
+                --base main \
+                --head "$BRANCH" \
+                --title "chore: update dev app version to $VERSION" \
+                --body "Automated dev version bump after successful dev build." \
+              && gh pr merge "$BRANCH" --squash --delete-branch; then
+              exit 0
+            fi
+            echo "Attempt $attempt did not go through"
+          done
+          echo "::error::Could not update the dev app version to $VERSION"
+          exit 1
