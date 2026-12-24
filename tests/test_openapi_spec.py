@@ -5,13 +5,14 @@ nothing can generate `static/openapi.yaml` from the code — it is maintained by
 hand. This test is what keeps it honest: it enumerates the routes the app
 actually registers and asserts a 1:1 match with the spec.
 
-It catches a *missing or extra endpoint*. It cannot tell whether a documented
+It catches a *missing or extra endpoint* or WebSocket message. It cannot tell whether a documented
 request or response body still matches reality — check that by hand when you
 change a handler.
 
 See docs/roadmap.md for the deferred plan to generate the spec instead.
 """
 
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -74,6 +75,17 @@ class OpenApiSpecTest(unittest.TestCase):
             "static/openapi.yaml documents endpoints that no longer exist: "
             + ", ".join(f"{m} {p}" for m, p in sorted(stale)),
         )
+
+    def test_every_websocket_message_is_documented(self):
+        """Reads the names from the source: every emit() and every literal type."""
+        package = Path(OPENAPI_PATH).parents[2]
+        source = "\n".join(p.read_text() for p in package.rglob("*.py"))
+        sent = set(re.findall(r'\.emit\(\s*"(\w+)"|"type": "(\w+)"', source))
+        sent = {a or b for a, b in sent}
+        self.assertIn("devices_changed", sent)
+        text = self.spec["paths"]["/api/ws"]["get"]["description"]
+        documented = set(re.findall(r"^\| `(\w+)` \|", text, re.M)) - {"type"}
+        self.assertEqual(sent, documented)
 
     def test_spec_is_structurally_sound(self):
         """Cheap sanity checks — a malformed spec renders as a blank page."""

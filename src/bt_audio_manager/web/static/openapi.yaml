@@ -885,7 +885,7 @@ paths:
         events: `devices_changed`, `sinks_changed`, `scan_state`,
         `adapter_problem`, `link_diagnostics`, then buffered `mpris_command` and
         `avrcp_event` entries together in time order, then buffered `log_entry`
-        entries, oldest first, then any pending `toast`.
+        entries, oldest first, then any pending `toast` or `warning_banner`.
 
         Every message is a JSON object with a `type` field:
 
@@ -893,15 +893,19 @@ paths:
         |---|---|
         | `devices_changed` | `devices`: array of Device |
         | `sinks_changed` | `sinks`: array of Sink |
-        | `scan_state` | `scanning`: boolean |
+        | `scan_state` | `scanning`: boolean; sent on connect |
+        | `scan_started` | `duration`: seconds |
+        | `scan_finished` | `not_pairing`: names of speakers in range but not in pairing mode; or `error`: message; neither when pairing stopped the scan |
         | `adapter_problem` | `problem`: null, or an object with `kind` (`none` or `off`: no usable adapter at startup; `missing`, `changed`, or `fallback`: the selected adapter is absent but speakers work on another one), `expected` and `current` (MAC or null), `title`, `message` |
         | `link_diagnostics` | the LinkDiagnostics fields; sent when they change, at most about once a second |
         | `settings_changed` | the RuntimeSettings fields |
+        | `keepalive_changed` | `address`, `enabled`: boolean, `method` (only when enabled) |
         | `log_entry` | `ts`, `level`, `logger`, `message` |
         | `mpris_command` | `command`, `detail`, `ts`, `address` |
         | `avrcp_event` | `address`, `property`, `value`, `ts` |
-        | `status` | `message`: progress text for the UI |
-        | `toast` | user-facing notification |
+        | `status` | `message`: progress text for the UI; empty when done |
+        | `toast` | `message`, `level` (`info`, `success`, `warning` or `error`; may be absent): user-facing notification |
+        | `warning_banner` | `message`: a problem that stays on screen; sent on connect |
 
         The connection uses a 30-second heartbeat. Clients should reconnect
         with exponential backoff.

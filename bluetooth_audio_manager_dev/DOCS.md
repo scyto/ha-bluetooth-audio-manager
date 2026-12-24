@@ -20,7 +20,7 @@ media playback, and automations.
 - Per-device AVRCP / Media Buttons toggle
 - Bluetooth adapter selection (multiple USB dongles)
 - Real-time Events view (MPRIS commands, AVRCP events, Transport volume)
-- Live Logs view with level filtering and regex search
+- Live Logs view with level filtering and text search
 - WebSocket-based real-time updates with connection status indicator
 - Dark mode (automatic system theme detection)
 - Custom AppArmor security profile (principle of least privilege)
@@ -123,7 +123,7 @@ has a **Clear** button.
 A live-streaming log viewer, newest entry at the top, with:
 
 - **Level filter** dropdown — All Levels, Debug, Info, Warning, Error
-- **Search** input — filters by message text (supports regex)
+- **Search** input — filters by message text or logger name
 - **Auto-scroll** toggle — jumps back to the top for each new entry; switch it
   off to read older entries without the list moving
 - **Live** toggle — pause or resume log streaming
