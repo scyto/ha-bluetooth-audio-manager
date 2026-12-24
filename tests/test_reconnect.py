@@ -32,7 +32,7 @@ def make_manager(*, auto_reconnect=True, stored=(ADDR,)):
     mgr.store.get_device.return_value = {"address": ADDR, "auto_connect": True}
     mgr.managed_devices = {}
     mgr.adapter_unusable = False
-    mgr.playing_sinks = set()
+    mgr.last_played_at = float("-inf")
     mgr.sink_names = set()
     return mgr
 
@@ -133,12 +133,15 @@ class RetryWhilePlayingTest(unittest.IsolatedAsyncioTestCase):
 
         async def sleep(seconds):
             self.now += seconds
-            self.mgr.playing_sinks = {"other"} if self.playing(self.now) else set()
+            for t in range(int(self.now - seconds), int(self.now) + 1):
+                if self.playing(t):
+                    self.mgr.last_played_at = t
             for t in [t for t in self.at if t <= self.now]:
                 self.at.pop(t)()
             if self.now > 100_000:
                 raise AssertionError("never ended")
         for p in (patch("bt_audio_manager.reconnect.asyncio.sleep", sleep),
+                  patch("bt_audio_manager.reconnect.time.monotonic", lambda: self.now),
                   patch("bt_audio_manager.reconnect.random.uniform", lambda a, b: 0)):
             p.start()
             self.addCleanup(p.stop)
@@ -155,6 +158,13 @@ class RetryWhilePlayingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.attempts), 2)
         self.assertGreaterEqual(self.attempts[1], 2055)
         self.assertLessEqual(self.attempts[1], 2070)
+
+    async def test_backoff_ending_in_a_pause_between_tracks_still_waits(self):
+        self.playing = lambda t: t < 35 or 45 <= t < 200  # retry is due at 40
+        self.succeed_on = 2
+        await self.svc._reconnect_loop(ADDR)
+        self.assertEqual(self.attempts[0], 10)
+        self.assertGreaterEqual(self.attempts[1], 255)
 
     async def test_speaker_that_connects_by_itself_ends_the_retries(self):
         self.playing = lambda t: True

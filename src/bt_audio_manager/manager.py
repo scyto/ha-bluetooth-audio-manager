@@ -119,7 +119,7 @@ class BluetoothAudioManager:
         # Sinks the 5 s poll last saw in state "running" — a second, independent
         # source for "is audio flowing" next to the PA event callbacks.
         self._poll_running_sinks: set[str] = set()
-        self.playing_sinks: set[str] = set()  # those of them with more than keep-alive
+        self.last_played_at: float = float("-inf")  # monotonic; keep-alive does not count
         self.sink_names: set[str] = set()  # all Bluetooth sinks at the last poll
         self._pulse_down: bool = False  # PulseAudio lost, or not there yet at startup
         self._last_signaled_volume: dict[str, int] = {}  # addr → raw 0-127
@@ -2323,7 +2323,6 @@ class BluetoothAudioManager:
             # Its sinks are gone, so nothing will report that they stopped
             self._running_sinks.clear()
             self._poll_running_sinks = set()
-            self.playing_sinks = set()
             self.sink_names = set()
             self._last_sink_snapshot = "[]"
             self.event_bus.emit("sinks_changed", {"sinks": []})
@@ -2353,15 +2352,14 @@ class BluetoothAudioManager:
             task.cancel()  # only does something when we are cancelled ourselves
 
     async def _read_bt_sinks(self) -> list[dict]:
-        """list_bt_sinks(), also noting which of them play real audio."""
+        """list_bt_sinks(), also noting whether real audio is playing."""
         sinks = await self.pulse.list_bt_sinks()
-        self.playing_sinks = {
-            s["name"] for s in sinks
+        for s in sinks:
             if s.get("state") == "running" and (
                 self._addr_from_sink_name(s["name"]) not in self._keepalives
                 or not await self.pulse.only_keepalive_plays(s["name"])
-            )
-        }
+            ):
+                self.last_played_at = time.monotonic()
         return sinks
 
     async def _restore_audio(self) -> None:

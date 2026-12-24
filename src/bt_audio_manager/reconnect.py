@@ -7,6 +7,7 @@ and attempts to reconnect paired devices automatically.
 import asyncio
 import logging
 import random
+import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -150,6 +151,9 @@ class ReconnectService:
             logger.debug("Connection check failed for %s: %s", address, e)
             return False
 
+    def _recently_played(self) -> bool:
+        return time.monotonic() - self._manager.last_played_at < self.QUIET_TIME
+
     async def _wait_while_playing(self, address: str) -> None:
         """Hold a retry back while a speaker is playing.
 
@@ -158,16 +162,14 @@ class ReconnectService:
         out.  Most speakers connect by themselves when switched on, and BlueZ
         reports that without any calling.
         """
-        if not self._manager.playing_sinks:
+        if not self._recently_played():
             return
         logger.info("Reconnect to %s: waiting until playback stops", address)
         self._manager._broadcast_status("")
-        quiet = 0
-        while quiet < self.QUIET_TIME and self._reconnect_enabled():
+        while self._recently_played() and self._reconnect_enabled():
             await asyncio.sleep(self.QUIET_POLL)
             if await self._is_back(address):
                 return
-            quiet = 0 if self._manager.playing_sinks else quiet + self.QUIET_POLL
 
     async def _reconnect_loop(self, address: str) -> None:
         """Attempt reconnection with exponential backoff and jitter."""

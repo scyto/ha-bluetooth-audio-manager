@@ -209,7 +209,8 @@ class RetryTest(unittest.IsolatedAsyncioTestCase):
         mgr.config.reconnect_max_backoff_seconds = 0
         mgr.managed_devices = {}
         mgr.adapter_unusable = unusable
-        mgr.playing_sinks = mgr.sink_names = set()
+        mgr.last_played_at = float("-inf")
+        mgr.sink_names = set()
         svc = ReconnectService(mgr)
         svc._running = True
         svc.QUICK_RETRY_DELAY = 0
