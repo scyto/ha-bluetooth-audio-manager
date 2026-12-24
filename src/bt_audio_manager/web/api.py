@@ -884,11 +884,11 @@ def create_api_routes(
                 "type": "link_diagnostics", **manager.link_diag.snapshot(),
             })
 
-            # Replay recent MPRIS/AVRCP events
-            for entry in manager.recent_mpris:
-                await ws.send_json({"type": "mpris_command", **entry})
-            for entry in manager.recent_avrcp:
-                await ws.send_json({"type": "avrcp_event", **entry})
+            # Replay recent MPRIS/AVRCP events in the order they happened
+            recent = [{"type": "mpris_command", **e} for e in manager.recent_mpris]
+            recent += [{"type": "avrcp_event", **e} for e in manager.recent_avrcp]
+            for entry in sorted(recent, key=lambda e: e.get("ts", 0)):
+                await ws.send_json(entry)
 
             # Replay recent log entries
             if log_handler:
