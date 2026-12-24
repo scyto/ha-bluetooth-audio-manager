@@ -4,7 +4,7 @@ Everything the web UI does — scanning, pairing, connecting, disconnecting, cha
 settings — is a REST call, and Home Assistant can make every one of those calls itself. That means
 you can connect a speaker from an automation, a script, a dashboard button, or a schedule.
 
-The most common reason to want this: you have **Auto Reconnect turned off** (so the add-on stops
+The most common reason to want this: you have **Force Reconnection turned off** (so the add-on stops
 competing with a phone for the same speaker), but you still want the speaker to connect at 7am, or
 when you press a button, or when an automation fires.
 
@@ -270,12 +270,12 @@ Each device also reports `has_transport`. A device with `connected: true` but
 
 ---
 
-## Turning off Auto Reconnect
+## Turning off Force Reconnection
 
 If you are driving connections from automations, you probably want the add-on to stop reconnecting
 on its own. Two ways:
 
-**In the UI:** BT Audio → Settings → App Settings → turn off **Auto Reconnect**.
+**In the UI:** BT Audio → Settings → App Settings → turn off **Force Reconnection**.
 
 **Via the API**, if you want to toggle it from an automation:
 
@@ -298,7 +298,7 @@ actions:
 This takes effect immediately — no restart needed. It also stops any reconnect attempt already
 under way, rather than waiting for the current backoff loop to give up.
 
-The setting persists across restarts. With Auto Reconnect off, the add-on does not reconnect
+The setting persists across restarts. With Force Reconnection off, the add-on does not reconnect
 stored devices when it starts — after an update, a Home Assistant restart, or a host reboot — so a
 speaker you deliberately left free for a phone stays free. Devices that are already connected are
 untouched: the add-on only stops *initiating* connections, it never tears one down.
@@ -371,7 +371,7 @@ add-on's own **API Reference** (`/api/docs`). A summary of what is available:
 | --- | --- |
 | Devices | List, scan, pair, connect, disconnect, force-reconnect, forget |
 | Device settings | Idle mode, keep-alive, MPD instance and port, AVRCP toggle |
-| App settings | Auto Reconnect, reconnect interval and backoff, scan duration |
+| App settings | Force Reconnection, reconnect interval and backoff, scan duration |
 | Adapters | List adapters, switch the active one, restart the add-on |
 | Audio | List Bluetooth PulseAudio sinks with volume, sample rate, codec info |
 | Status | Health, version, adapter info, combined state for polling |

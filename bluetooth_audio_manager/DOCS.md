@@ -149,19 +149,22 @@ immediately, without restarting the add-on.
 
 | Setting | Default | Range |
 | ------- | ------- | ----- |
-| Auto Reconnect | On | toggle |
+| Force Reconnection | On | toggle |
 | Reconnect Interval | 30 s | 5–600 s |
 | Max Reconnect Backoff | 300 s | 60–3600 s |
 | Scan Duration | 30 s | 5–120 s |
 | Scan while audio plays | Off | toggle |
 | Link diagnostics | Off | toggle |
 
-- **Auto Reconnect** — automatically reconnect to paired devices when they
-  become available after a disconnect or reboot. While a speaker is playing, the
-  app makes one quick attempt for a speaker that dropped, then waits until
-  nothing has played for a minute, because calling a missing speaker can make the
-  playing one drop out. Speakers that connect by themselves when switched on
-  still do. For others, click **Connect**.
+- **Force Reconnection** — keep calling paired speakers that lost their
+  connection, and call them when the add-on starts. Well-behaved speakers don't
+  need this: they connect by themselves when switched on, whether this is on or
+  off. It helps with speakers that don't, and with speakers that stayed on while
+  Home Assistant restarted. While a speaker is playing, the app makes one quick
+  attempt for a speaker that dropped, then waits until nothing has played for a
+  minute, because calling a missing speaker can make the playing one drop out.
+  Not to be confused with **Force Reconnect** in a device's menu, which
+  disconnects and reconnects that speaker once.
 - **Reconnect Interval** — initial delay between reconnection attempts.
   Doubles on each failure up to the max backoff.
 - **Max Reconnect Backoff** — ceiling for the exponential backoff.
@@ -205,7 +208,7 @@ Controls what happens when audio playback stops on a connected device.
 | **Default** (do nothing) | No action taken. The speaker's own hardware idle timer determines when it sleeps. |
 | **Power Save** (let speaker sleep) | Suspends the A2DP audio transport after a configurable delay: *Immediately*, *30 s*, *1 min*, or *5 min*. This releases the audio stream so the speaker's internal timer can power it down. |
 | **Stay Awake** | Streams inaudible audio to prevent the speaker from auto-shutting down. Two methods: **Infrasound** (2 Hz sine wave — recommended; fools silence detection) or **Silence** (PCM zeros — lower CPU, but some speakers still detect this as silence). |
-| **Auto-Disconnect** | Fully disconnects the Bluetooth device after a configurable idle timeout: *5*, *15*, *30*, or *60 minutes*. The device will reconnect automatically if Auto Reconnect is enabled. |
+| **Auto-Disconnect** | Fully disconnects the Bluetooth device after a configurable idle timeout: *5*, *15*, *30*, or *60 minutes*. The device will reconnect automatically if Force Reconnection is enabled. |
 
 With **Power Save**, the sound can crackle or be of lower quality for a few
 seconds when playback wakes a suspended speaker, while the Bluetooth link gets
@@ -311,7 +314,7 @@ keep it and clear the error; nothing is unpaired.
 
 Everything this add-on's UI does is a REST call, and Home Assistant can make
 those calls itself — so you can connect a speaker from an automation, script,
-schedule, or dashboard button. This is the usual way to keep **Auto Reconnect**
+schedule, or dashboard button. This is the usual way to keep **Force Reconnection**
 turned off (so the add-on stops competing with a phone for the speaker) while
 still connecting on demand.
 

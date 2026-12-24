@@ -1,4 +1,4 @@
-"""PUT /api/settings must act on Auto Reconnect, not just record it.
+"""PUT /api/settings must act on Force Reconnection, not just record it.
 
 Cancelling in-flight reconnects is only useful if something actually calls it.
 This covers the wiring between the settings endpoint and ReconnectService, so a

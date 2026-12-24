@@ -421,9 +421,9 @@ Backoff multiplier is 1.5× with jitter to prevent thundering herd.
 - Device exists in the persistent store
 - Disconnect was **not** user-initiated (user disconnects set `_suppress_reconnect`)
 
-The global setting is checked in one place, `_reconnect_enabled()`, both **before** scheduling work and **again after every backoff sleep**. Turning Auto Reconnect off therefore stops attempts already in flight, rather than letting a loop that is mid-backoff run to completion.
+The global setting is checked in one place, `_reconnect_enabled()`, both **before** scheduling work and **again after every backoff sleep**. Turning Force Reconnection off therefore stops attempts already in flight, rather than letting a loop that is mid-backoff run to completion.
 
-On app startup, `reconnect_all()` reconnects stored devices with `auto_connect=true` **only when the global setting is enabled**. With Auto Reconnect off, startup reconnection is skipped entirely, so a speaker deliberately left free for a phone stays free across add-on updates, HA restarts, and host reboots (#281).
+On app startup, `reconnect_all()` reconnects stored devices with `auto_connect=true` **only when the global setting is enabled**. With Force Reconnection off, startup reconnection is skipped entirely, so a speaker deliberately left free for a phone stays free across add-on updates, HA restarts, and host reboots (#281).
 
 This never disturbs a device that is already connected: BlueZ holds the Bluetooth link across an add-on restart, and the reconnect loop skips anything already reporting connected. The setting governs whether the add-on *initiates* a connection — it never tears one down.
 
@@ -467,7 +467,7 @@ rest_command:
     payload: '{"address": "AA:BB:CC:DD:EE:FF"}'
 ```
 
-This is the supported path for driving connections from automations when Auto Reconnect is deliberately off (see #281). Note the API is unauthenticated: that is acceptable on the Supervisor network, which is why the add-on must **not** grow a `ports:` entry — that would expose it to the LAN.
+This is the supported path for driving connections from automations when Force Reconnection is deliberately off (see #281). Note the API is unauthenticated: that is acceptable on the Supervisor network, which is why the add-on must **not** grow a `ports:` entry — that would expose it to the LAN.
 
 ### WebSocket Events (`web/events.py`)
 

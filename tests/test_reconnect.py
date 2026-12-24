@@ -1,4 +1,4 @@
-"""Auto Reconnect must actually mean "don't reconnect".
+"""Force Reconnection must actually mean "don't reconnect".
 
 The setting used to be honoured only on the disconnect path.  Startup went
 through ``reconnect_all()``, which read the device store directly and created
@@ -43,7 +43,7 @@ class ReconnectEnabledTest(unittest.TestCase):
     def test_requires_both_running_and_setting(self):
         cases = [
             (True, True, True),
-            (True, False, False),   # user turned Auto Reconnect off
+            (True, False, False),   # user turned Force Reconnection off
             (False, True, False),   # service stopped
             (False, False, False),
         ]
@@ -102,7 +102,7 @@ class ReconnectAllTest(unittest.IsolatedAsyncioTestCase):
         """Cheap proof the guard runs first, rather than filtering afterwards."""
         mgr = make_manager(auto_reconnect=False)
         type(mgr.store).auto_connect_devices = property(
-            lambda _: self.fail("store must not be read when Auto Reconnect is off")
+            lambda _: self.fail("store must not be read when Force Reconnection is off")
         )
         svc = ReconnectService(mgr)
         svc._running = True

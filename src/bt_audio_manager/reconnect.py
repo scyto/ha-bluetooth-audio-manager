@@ -50,7 +50,7 @@ class ReconnectService:
         """Whether reconnection may proceed right now.
 
         Checked before scheduling work *and* again after every sleep, so
-        turning Auto Reconnect off stops attempts that are already in flight
+        turning Force Reconnection off stops attempts that are already in flight
         rather than only preventing new ones.
         """
         return (
@@ -83,7 +83,7 @@ class ReconnectService:
             task.cancel()
 
     def cancel_all(self) -> None:
-        """Cancel every pending reconnection. Called when Auto Reconnect is off.
+        """Cancel every pending reconnection. Called when Force Reconnection is off.
 
         Checking the setting between attempts is not sufficient on its own:
         ``connect_device()`` may already be running, and it takes tens of
@@ -117,14 +117,14 @@ class ReconnectService:
     async def reconnect_all(self) -> None:
         """Attempt to reconnect all auto-connect devices (called on startup).
 
-        Honours the Auto Reconnect setting.  Without this guard the add-on
+        Honours the Force Reconnection setting.  Without this guard the add-on
         seized every stored device on startup even with the toggle off, so a
         restart or host reboot would take back a speaker the user had
         deliberately left free for another source (#281).
         """
         if not self._reconnect_enabled():
             logger.info(
-                "Auto Reconnect is off — not reconnecting stored devices at startup"
+                "Force Reconnection is off — not reconnecting stored devices at startup"
             )
             return
 
@@ -268,5 +268,5 @@ class ReconnectService:
 
             attempt += 1
 
-        # Loop condition went false (service stopped, or Auto Reconnect off).
+        # Loop condition went false (service stopped, or Force Reconnection off).
         self._abandon(address)

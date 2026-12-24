@@ -536,7 +536,7 @@ def create_api_routes(
             if key in body:
                 setattr(manager.config, key, body[key])
 
-        # Turning Auto Reconnect off must stop attempts already under way, not
+        # Turning Force Reconnection off must stop attempts already under way, not
         # merely prevent new ones. A reconnect task can be sitting inside
         # connect_device() for tens of seconds, and would still seize the
         # speaker the user just asked us to leave alone (#281).
