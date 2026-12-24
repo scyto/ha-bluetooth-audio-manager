@@ -119,6 +119,8 @@ class BluetoothAudioManager:
         # Sinks the 5 s poll last saw in state "running" — a second, independent
         # source for "is audio flowing" next to the PA event callbacks.
         self._poll_running_sinks: set[str] = set()
+        self.playing_sinks: set[str] = set()  # those of them with more than keep-alive
+        self.sink_names: set[str] = set()  # all Bluetooth sinks at the last poll
         self._pulse_down: bool = False  # PulseAudio lost, or not there yet at startup
         self._last_signaled_volume: dict[str, int] = {}  # addr → raw 0-127
         self._last_pa_volume: dict[str, int] = {}  # addr → last PA vol% seen by the MPD sync
@@ -2267,6 +2269,7 @@ class BluetoothAudioManager:
                 self._poll_running_sinks = {
                     s["name"] for s in sinks if s.get("state") == "running"
                 }
+                self.sink_names = {s["name"] for s in sinks}
                 # Log sink count transitions
                 if len(sinks) != prev_sink_count:
                     names = [s["name"] for s in sinks] if sinks else []
@@ -2320,6 +2323,8 @@ class BluetoothAudioManager:
             # Its sinks are gone, so nothing will report that they stopped
             self._running_sinks.clear()
             self._poll_running_sinks = set()
+            self.playing_sinks = set()
+            self.sink_names = set()
             self._last_sink_snapshot = "[]"
             self.event_bus.emit("sinks_changed", {"sinks": []})
         try:
@@ -2336,8 +2341,8 @@ class BluetoothAudioManager:
         return True
 
     async def _poll_bt_sinks(self) -> list[dict]:
-        """list_bt_sinks(), giving up on a PulseAudio that does not answer."""
-        task = asyncio.ensure_future(self.pulse.list_bt_sinks())
+        """_read_bt_sinks(), giving up on a PulseAudio that does not answer."""
+        task = asyncio.ensure_future(self._read_bt_sinks())
         try:
             done, _ = await asyncio.wait({task}, timeout=self.SINK_POLL_TIMEOUT)
             if not done:
@@ -2346,6 +2351,18 @@ class BluetoothAudioManager:
             return await task
         finally:
             task.cancel()  # only does something when we are cancelled ourselves
+
+    async def _read_bt_sinks(self) -> list[dict]:
+        """list_bt_sinks(), also noting which of them play real audio."""
+        sinks = await self.pulse.list_bt_sinks()
+        self.playing_sinks = {
+            s["name"] for s in sinks
+            if s.get("state") == "running" and (
+                self._addr_from_sink_name(s["name"]) not in self._keepalives
+                or not await self.pulse.only_keepalive_plays(s["name"])
+            )
+        }
+        return sinks
 
     async def _restore_audio(self) -> None:
         """Set up speakers that are connected although PulseAudio was away.

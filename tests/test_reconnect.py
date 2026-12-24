@@ -32,6 +32,8 @@ def make_manager(*, auto_reconnect=True, stored=(ADDR,)):
     mgr.store.get_device.return_value = {"address": ADDR, "auto_connect": True}
     mgr.managed_devices = {}
     mgr.adapter_unusable = False
+    mgr.playing_sinks = set()
+    mgr.sink_names = set()
     return mgr
 
 
@@ -105,6 +107,73 @@ class ReconnectAllTest(unittest.IsolatedAsyncioTestCase):
         svc = ReconnectService(mgr)
         svc._running = True
         await svc.reconnect_all()
+
+
+class RetryWhilePlayingTest(unittest.IsolatedAsyncioTestCase):
+    """Calling a missing speaker makes the playing one drop out."""
+
+    def setUp(self):
+        self.mgr = make_manager()
+        sink = f"bluez_sink.{ADDR.replace(':', '_')}.a2dp_sink"
+        self.mgr.sink_names = {sink}
+        self.device = MagicMock(is_connected=AsyncMock(return_value=False))
+        self.mgr.managed_devices = {ADDR: self.device}
+        self.svc = ReconnectService(self.mgr)
+        self.svc._running = True
+        self.now = 0
+        self.attempts = []
+        self.playing = lambda t: False
+        self.at = {}  # time → what happens then
+
+        async def connect(address, **kw):
+            self.attempts.append(self.now)
+            return len(self.attempts) == self.succeed_on
+        self.mgr.connect_device = connect
+        self.succeed_on = 3
+
+        async def sleep(seconds):
+            self.now += seconds
+            self.mgr.playing_sinks = {"other"} if self.playing(self.now) else set()
+            for t in [t for t in self.at if t <= self.now]:
+                self.at.pop(t)()
+            if self.now > 100_000:
+                raise AssertionError("never ended")
+        for p in (patch("bt_audio_manager.reconnect.asyncio.sleep", sleep),
+                  patch("bt_audio_manager.reconnect.random.uniform", lambda a, b: 0)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    async def test_retries_as_before_when_nothing_plays(self):
+        await self.svc._reconnect_loop(ADDR)
+        self.assertEqual(self.attempts, [10, 40, 100])
+
+    async def test_one_quick_attempt_then_waits_for_a_minute_of_silence(self):
+        self.playing = lambda t: t < 1000 or 1030 <= t < 2000  # with a short pause
+        self.succeed_on = 2
+        await self.svc._reconnect_loop(ADDR)
+        self.assertEqual(self.attempts[0], 10)
+        self.assertEqual(len(self.attempts), 2)
+        self.assertGreaterEqual(self.attempts[1], 2055)
+        self.assertLessEqual(self.attempts[1], 2070)
+
+    async def test_speaker_that_connects_by_itself_ends_the_retries(self):
+        self.playing = lambda t: True
+        self.at[500] = lambda: setattr(self.device.is_connected, "return_value", True)
+        await self.svc._reconnect_loop(ADDR)
+        self.assertEqual(self.attempts, [10])
+        self.assertLess(self.now, 510)
+
+    async def test_connected_without_a_sink_is_still_retried(self):
+        self.mgr.sink_names = set()
+        self.at[5] = lambda: setattr(self.device.is_connected, "return_value", True)
+        await self.svc._reconnect_loop(ADDR)
+        self.assertEqual(len(self.attempts), 3)
+
+    async def test_turning_the_setting_off_ends_the_wait(self):
+        self.playing = lambda t: True
+        self.at[500] = lambda: setattr(self.mgr.config, "auto_reconnect", False)
+        await self.svc._reconnect_loop(ADDR)
+        self.assertEqual(self.attempts, [10])
 
 
 class CancelAllTest(unittest.IsolatedAsyncioTestCase):

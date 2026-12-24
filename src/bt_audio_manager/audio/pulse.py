@@ -14,6 +14,8 @@ from collections.abc import Awaitable, Callable
 import pulsectl
 from pulsectl_asyncio import PulseAsync
 
+from .keepalive import CLIENT_NAME as KEEPALIVE_CLIENT
+
 logger = logging.getLogger(__name__)
 
 PA_SINK_FLAT_VOLUME = 0x40  # pa_sink_flags_t; not in pulsectl
@@ -449,6 +451,15 @@ class PulseAudioManager:
                     }
                 )
         return bt_sinks
+
+    async def only_keepalive_plays(self, sink_name: str) -> bool:
+        """Whether nothing but the app's inaudible keep-alive plays on a sink."""
+        sink = await self._pulse.get_sink_by_name(sink_name)
+        return all(
+            stream.corked or stream.proplist.get("application.name") == KEEPALIVE_CLIENT
+            for stream in await self._pulse.sink_input_list()
+            if stream.sink == sink.index
+        )
 
     async def wait_for_bt_sink(
         self,
