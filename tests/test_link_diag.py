@@ -65,12 +65,20 @@ class ReadingTest(unittest.TestCase):
             with patch.object(link_diag.logger, "info") as info:
                 self.d._log_skips()
                 info.assert_not_called()  # still adding up
-                now.return_value = 111.0
+                now.return_value = 110.0
                 self.d._log_skips()
                 self.d._log_skips()
         info.assert_called_once()
         self.assertIn("skipped 2 time(s) in 10 s, 0.50 s lost, quality now 43 of 53 (Kitchen)",
                       info.call_args.args[0] % info.call_args.args[1:])
+
+    def test_pending_skips_are_logged_for_the_speaker_that_had_them(self):
+        self.d.feed(SKIP)
+        with patch.object(link_diag.logger, "info") as info:
+            self.d.note_sinks({"b": "Study"})
+            self.d._log_skips(now=True)
+        info.assert_called_once()
+        self.assertIn("(Kitchen)", info.call_args.args[0] % info.call_args.args[1:])
 
 
 class SupervisorTest(unittest.IsolatedAsyncioTestCase):

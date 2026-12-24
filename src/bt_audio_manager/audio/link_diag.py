@@ -83,6 +83,7 @@ class LinkDiagnostics:
     def note_sinks(self, sinks: dict[str, str]) -> None:
         """Tell which speakers are active (sink name → speaker name)."""
         if sinks.keys() != self._sinks.keys():
+            self._log_skips(now=True)  # they belong to the speakers so far
             # A stream that starts goes back to full quality without a log line
             self._bitpool = None
             self._skips.clear()
@@ -114,8 +115,9 @@ class LinkDiagnostics:
             self._last_sent = state
             self._event_bus.emit("link_diagnostics", state)
 
-    def _log_skips(self) -> None:
-        if not self._unlogged or time.monotonic() - self._unlogged_since < self.LOG_EVERY:
+    def _log_skips(self, now: bool = False) -> None:
+        elapsed = time.monotonic() - self._unlogged_since
+        if not self._unlogged or (elapsed < self.LOG_EVERY and not now):
             return
         state = self.snapshot()
         quality = ""
@@ -125,7 +127,7 @@ class LinkDiagnostics:
                 quality += f" of {state['bitpool_max']}"
         logger.info(
             "Link diagnostics: audio skipped %d time(s) in %d s, %.2f s lost%s (%s)",
-            len(self._unlogged), self.LOG_EVERY, sum(self._unlogged) / 1e6, quality,
+            len(self._unlogged), max(1, round(elapsed)), sum(self._unlogged) / 1e6, quality,
             ", ".join(self._sinks.values()) or "no active speaker",
         )
         self._unlogged.clear()
