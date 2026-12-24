@@ -3,8 +3,8 @@ configuration:
     name: Log Level
     description: Logging verbosity for the app.
   auto_reconnect:
-    name: Auto Reconnect
-    description: Automatically reconnect to paired devices when they become available.
+    name: Force Reconnection
+    description: Keep calling paired speakers that lost their connection. Not needed for well-behaved speakers, which connect by themselves.
   reconnect_interval_seconds:
     name: Reconnect Interval
     description: Initial delay in seconds between reconnection attempts.

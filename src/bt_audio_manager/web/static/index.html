@@ -297,21 +297,23 @@
 
           <hr>
 
-          <!-- Auto Reconnect -->
+          <!-- Force Reconnection -->
           <div class="mb-3">
             <div class="form-check form-switch">
-              <input class="form-check-input" type="checkbox" id="setting-auto-reconnect">
+              <input class="form-check-input" type="checkbox" id="setting-auto-reconnect" onchange="toggleReconnectOptions()">
               <label class="form-check-label" for="setting-auto-reconnect">
-                <strong>Auto Reconnect</strong>
+                <strong>Force Reconnection</strong>
               </label>
             </div>
             <div class="form-text">
-              Automatically reconnect to paired devices when they become available.
+              Keep calling paired speakers that lost their connection, and call them when the
+              app starts. Not needed for well-behaved speakers: those connect by themselves
+              when switched on, whether this is on or off.
             </div>
           </div>
 
           <!-- Reconnect Interval -->
-          <div class="mb-3">
+          <div class="mb-3 reconnect-option">
             <label for="setting-reconnect-interval" class="form-label">Reconnect Interval (seconds)</label>
             <input type="number" class="form-control" id="setting-reconnect-interval" min="5" max="600" step="1">
             <div class="form-text">
@@ -320,7 +322,7 @@
           </div>
 
           <!-- Max Reconnect Backoff -->
-          <div class="mb-3">
+          <div class="mb-3 reconnect-option">
             <label for="setting-reconnect-max-backoff" class="form-label">Max Reconnect Backoff (seconds)</label>
             <input type="number" class="form-control" id="setting-reconnect-max-backoff" min="60" max="3600" step="1">
             <div class="form-text">

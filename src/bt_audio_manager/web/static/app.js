@@ -1155,6 +1155,7 @@ async function openSettingsModal() {
   try {
     const data = await apiGet("/api/settings");
     $("#setting-auto-reconnect").checked = data.auto_reconnect;
+    toggleReconnectOptions();
     $("#setting-reconnect-interval").value = data.reconnect_interval_seconds;
     $("#setting-reconnect-max-backoff").value = data.reconnect_max_backoff_seconds;
     $("#setting-scan-duration").value = data.scan_duration_seconds;
@@ -1163,6 +1164,12 @@ async function openSettingsModal() {
   } catch (e) {
     showToast(`Failed to load settings: ${e.message}`, "error");
   }
+}
+
+/** The interval and backoff do nothing while Force Reconnection is off. */
+function toggleReconnectOptions() {
+  const off = !$("#setting-auto-reconnect").checked;
+  document.querySelectorAll(".reconnect-option").forEach((el) => el.classList.toggle("d-none", off));
 }
 
 async function saveSettings() {

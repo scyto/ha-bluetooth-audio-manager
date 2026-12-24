@@ -296,7 +296,7 @@ paths:
       summary: Connect a paired device
       description: |
         Connects a device that is already paired. This is the endpoint to call
-        from a Home Assistant automation when Auto Reconnect is deliberately
+        from a Home Assistant automation when Force Reconnection is deliberately
         turned off — for example to power on an amplifier on a schedule
         without the add-on competing for the speaker the rest of the time.
 
