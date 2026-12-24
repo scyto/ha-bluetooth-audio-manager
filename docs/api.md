@@ -370,12 +370,12 @@ add-on's own **API Reference** (`/api/docs`). A summary of what is available:
 | Area | What you can do |
 | --- | --- |
 | Devices | List, scan, pair, connect, disconnect, force-reconnect, forget |
-| Device settings | Idle mode, keep-alive, MPD instance and port, AVRCP toggle |
-| App settings | Force Reconnection, reconnect interval and backoff, scan duration |
+| Device settings | Speaker name, idle mode, keep-alive, MPD instance and port, AVRCP toggle |
+| App settings | Force Reconnection, reconnect interval and backoff, scan duration, scan while audio plays |
 | Adapters | List adapters, switch the active one, restart the add-on |
 | Audio | List Bluetooth PulseAudio sinks with volume, sample rate, codec info |
 | Status | Health, version, adapter info, combined state for polling |
-| Diagnostics | Recent logs, MPRIS/AVRCP diagnostic dump |
+| Diagnostics | Link diagnostics (skipped audio and SBC quality), recent logs, MPRIS/AVRCP diagnostic dump |
 | Real-time | WebSocket event stream at `/api/ws` |
 
 The machine-readable OpenAPI spec is at `/api/openapi.json` — import it into Postman, or generate

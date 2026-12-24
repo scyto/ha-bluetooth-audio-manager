@@ -31,7 +31,7 @@ This app gives you a point-and-click UI right in the HA sidebar. Scan, pair, con
 - **AVRCP media buttons** — per-device toggle for hardware volume buttons and play/pause/skip tracking
 - **REST API with built-in Swagger UI** — connect, disconnect, and control devices from HA automations, scripts, and dashboard buttons; the add-on generates the `rest_command` config for you ([guide](docs/api.md))
 - **Multi-adapter support** — detects all Bluetooth adapters with friendly USB device names; switch between them from the UI
-- **Real-time monitoring** — live Events view for AVRCP/MPRIS/Transport events, plus a filterable Logs viewer with regex search
+- **Real-time monitoring** — live Events view for AVRCP/MPRIS/Transport events, plus a filterable Logs viewer with text search
 - **Dark mode** — automatic system theme detection
 - **Safe BLE coexistence** — uses Classic Bluetooth (BR/EDR) only; HA's BLE integrations (sensors, beacons, ESPHome proxies) continue working without interference
 - **Security-first** — custom AppArmor profile enforcing least-privilege access, all Bluetooth operations go through BlueZ D-Bus (no raw HCI)

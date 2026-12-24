@@ -48,7 +48,7 @@ ha-bluetooth-audio-manager/
 ├── src/bt_audio_manager/                # Python application
 │   ├── __main__.py                      # Entry point & async bootstrap
 │   ├── config.py                        # Configuration loader
-│   ├── manager.py                       # Core orchestrator (~1300 lines)
+│   ├── manager.py                       # Core orchestrator (~4200 lines)
 │   ├── reconnect.py                     # Auto-reconnection service
 │   ├── bluez/                           # BlueZ D-Bus wrappers
 │   │   ├── adapter.py                   # BT adapter discovery/control
@@ -59,7 +59,8 @@ ha-bluetooth-audio-manager/
 │   ├── audio/                           # Audio management
 │   │   ├── pulse.py                     # PulseAudio sink control
 │   │   ├── mpd.py                       # Per-device MPD daemons
-│   │   └── keepalive.py                 # Inaudible audio streaming
+│   │   ├── keepalive.py                 # Inaudible audio streaming
+│   │   └── link_diag.py                 # Skipped audio and SBC quality from PulseAudio's debug log
 │   ├── persistence/
 │   │   └── store.py                     # JSON device store
 │   └── web/                             # Web UI & API
@@ -109,7 +110,8 @@ The container mounts the host's PulseAudio socket (typically `/run/audio/pulse.s
 host_dbus: true                    # D-Bus system bus access
 audio: true                        # PulseAudio socket mount
 privileged: [NET_ADMIN, NET_RAW]   # Bluetooth HCI access
-hassio_api: true                   # Supervisor API (for restart)
+hassio_api: true                   # Supervisor API (restarts, log level)
+hassio_role: manager               # Needed to change the log level and restart audio
 ```
 
 ---
@@ -209,7 +211,9 @@ BlueZ only emits RSSI values during active discovery scanning. The manager captu
 1. **`PropertiesChanged` signals** — BlueZ fires these for already-known devices during discovery. Handled by the D-Bus message filter.
 2. **`InterfacesAdded` signals** — BlueZ fires these for newly discovered devices. The initial RSSI is extracted from the device properties in the signal body.
 
-**Silent refresh bursts:** Every 60 seconds, a background loop starts a short (5-second) discovery burst without setting `_scanning=True`. This triggers RSSI updates for nearby devices without emitting UI scan events. Only RSSI for connected or managed devices is cached during silent bursts to avoid churn from random BLE devices.
+**Silent refresh bursts:** Every 60 seconds, a background loop starts a short (5-second) discovery burst without setting `_scanning=True`. This triggers RSSI updates for nearby devices without emitting UI scan events. Only RSSI for connected or managed devices is cached during silent bursts to avoid churn from random BLE devices. Devices found this way are not listed under *Nearby*; only a scan the user started adds to that list.
+
+The burst is skipped while a user scan, pairing or connecting is under way, when no device is connected, and while a Bluetooth sink is playing, because it can cause a short dropout (#319). The `scan_while_playing` setting lifts the last one.
 
 **Stale RSSI detection:** Each RSSI reading is timestamped. After each refresh burst, devices whose RSSI timestamp predates the burst start are marked `rssi_stale=True`. The frontend renders stale readings in grey instead of the normal signal-quality color.
 
@@ -327,15 +331,7 @@ Runs one MPD (Music Player Daemon) instance per connected device, on ports 6600�
 3. Connect `python-mpd2` client
 4. Route AVRCP button commands to MPD (play/pause/next/previous)
 
-**Data:**
-```
-/data/mpd/
-├── music/                  # Symlinks to music sources
-├── playlists/
-└── instance_6600/          # Per-device state
-    ├── database
-    └── state               # Saved playback position
-```
+**Data:** each instance has its own folder, `/tmp/mpd_<port>/`, with its generated `mpd.conf`, PID file and `playlists/`. No `state_file` or `db_file` is configured: MPD 0.24 needs a capability the container doesn't have to write them, so the playback position isn't kept across restarts.
 
 ### Keep-Alive Service (`keepalive.py`)
 
@@ -348,6 +344,17 @@ Two methods:
 - **Silence**: PCM zeros. Minimal CPU but some speakers detect digital silence and still sleep.
 
 **Implementation:** Every 5 seconds, spawns a short `pacat` subprocess that pipes 1 second of audio to the speaker's PA sink. This burst pattern minimizes CPU and power usage.
+
+### Link Diagnostics (`link_diag.py`)
+
+Shows how well the Bluetooth link keeps up with the audio. PulseAudio only reports this in its debug log:
+
+- `Skipping N us (= N bytes) in audio stream` — audio thrown away because the link was too slow
+- `Bitpool has changed to N` — the SBC quality in use
+
+HAOS starts PulseAudio with debug logging only when the Supervisor's own log level is `debug`. Switching diagnostics on therefore saves the current level (`log_level_before_diag` in `settings.json`), sets `debug`, and restarts the audio service, which interrupts all playback. Switching it off restores the level and restarts the service again. The level is re-read every 60 seconds, so a change made outside the add-on is noticed.
+
+While it is on, the class follows the audio service's log through the Supervisor, sends `link_diagnostics` events, and logs a summary of skips at most every 10 seconds. The log lines don't name the speaker, so with several active speakers the skips cover all of them and the quality is hidden.
 
 ---
 
@@ -375,9 +382,14 @@ Devices are stored in `/config/paired_devices.json` — the `addon_config` mappi
       "mpd_hw_volume": 100,
       "avrcp_enabled": true
     }
-  ]
+  ],
+  "friendly_names": {
+    "AA:BB:CC:DD:EE:FF": "Kitchen"
+  }
 }
 ```
+
+**Speaker names** are kept in `friendly_names`, apart from the device entries, so a name survives Forget and re-pairing, and switching to another adapter.
 
 **Atomic writes:** Data is written to a `.tmp` file first, then moved into place with `os.replace()`. This prevents corruption if the container is killed mid-write.
 
@@ -394,6 +406,7 @@ Devices are stored in `/config/paired_devices.json` — the `addon_config` mappi
 | `auto_disconnect_minutes` | 5–60 minutes | Idle time before disconnect |
 | `mpd_enabled` | boolean | Run MPD for this device |
 | `mpd_port` | 6600–6609 | MPD listen port |
+| `mpd_hw_volume` | 1–100 | Volume the speaker is set to when MPD starts (**Starting Volume** in the UI) |
 | `avrcp_enabled` | boolean | Track media button events |
 
 ---
@@ -405,15 +418,17 @@ Devices are stored in `/config/paired_devices.json` — the `addon_config` mappi
 When a device unexpectedly disconnects, the `ReconnectService` attempts to restore the connection using exponential backoff:
 
 ```
-Attempt 1:  10 seconds  (quick retry — often a transient dropout)
-Attempt 2:  30 seconds
-Attempt 3:  45 seconds
-Attempt 4:  ~67 seconds
-...
-Attempt N:  300 seconds (capped)
+Quick retry:  10 seconds  (often a transient dropout)
+Attempt 1:    30 seconds
+Attempt 2:    60 seconds
+Attempt 3:   120 seconds
+Attempt 4:   240 seconds
+Attempt 5+:  300 seconds (capped)
 ```
 
-Backoff multiplier is 1.5× with jitter to prevent thundering herd.
+These are the waits with the default settings. Each wait doubles up to the maximum, plus up to 10 % jitter.
+
+**While another speaker plays**, only the quick retry runs. Later attempts wait until nothing has played for a minute (`QUIET_TIME`): calling a speaker that is off keeps the radio busy for some 45 seconds and makes the playing one drop out (#361). Retries end when the speaker has connected by itself.
 
 **Conditions for auto-reconnect:**
 - Global `auto_reconnect` setting is enabled
@@ -482,14 +497,19 @@ Events emitted:
 | Event | Payload | Trigger |
 |-------|---------|---------|
 | `devices_changed` | Full device list | Any device state change |
+| `sinks_changed` | Full sink list | Any sink state or volume change |
 | `scan_started` | Duration | Discovery begins |
 | `scan_finished` | `not_pairing` (names of speakers in range but not in pairing mode), error, or empty when pairing stopped the scan | Discovery ends |
 | `avrcp_event` | Address, property, value | Speaker button/volume |
-| `mpris_event` | Address, event type | Play/pause/stop commands |
+| `mpris_command` | Address, command, detail | Play/pause/stop commands |
+| `adapter_problem` | Problem description or null | Adapter missing, replaced or back |
+| `link_diagnostics` | Skips, SBC quality, active sinks | Numbers change while diagnostics are on |
+| `settings_changed` | App settings | Settings saved |
+| `keepalive_changed` | Address, enabled, method | Keep-alive starts or stops |
 | `status` | Message string | Progress updates |
 | `log_entry` | Timestamp, level, message | Application log output |
 
-**Ring buffers:** Recent MPRIS and AVRCP events (50 each) are replayed to newly connecting clients so the UI catches up immediately.
+**Ring buffers:** Recent MPRIS and AVRCP events (50 each) are replayed to newly connecting clients in the order they happened, so the UI catches up immediately. Messages sent only on connect, and all payloads, are in the API Reference.
 
 ### Log Streaming (`web/log_handler.py`)
 
@@ -498,20 +518,20 @@ A custom `logging.Handler` captures all application log output and:
 2. Emits each entry as a `log_entry` WebSocket event
 3. New WebSocket clients receive the buffer on connect
 
-The UI provides level filtering, text search, and auto-scroll.
+The UI shows the newest entry at the top and provides level filtering, text search, and auto-scroll.
 
 ### Frontend (`web/static/`)
 
 A single-page application built with vanilla JavaScript, Bootstrap 5, and Font Awesome.
 
 **Three views:**
-- **Devices** — Card grid showing each device with status, badges, and action buttons
+- **Devices** — Card grid showing each device with status, badges, and action buttons. Paired speakers are sorted by name and keep their place whatever their state; scan results are listed below under *Nearby*
 - **Events** — Real-time MPRIS/AVRCP event log
 - **Logs** — Live application log with filtering
 
 Plus a separate **API Reference** page (`docs.html`, served at `/api/docs`) — a self-hosted Swagger UI over `openapi.yaml`, reachable from Settings.
 
-**WebSocket reconnection:** On disconnect, shows a banner with elapsed time and attempts reconnection with randomized backoff (1–10 seconds).
+**WebSocket reconnection:** On disconnect, shows a banner with elapsed time and attempts reconnection with exponential backoff (1 to 30 seconds, 1.5× each time).
 
 ### Output escaping (security-relevant)
 
@@ -543,7 +563,7 @@ Three-tier configuration with fallback:
 
 Runtime settings live under `addon_config` (`/config/`) so they survive a reinstall; `/data/settings.json` is the legacy path and is migrated on first read. `options.json` stays in `/data/` because the Supervisor injects it there.
 
-**HA options** only controls `log_level`. All other settings (adapter, reconnect params, scan duration) are managed through the web UI and persisted in `settings.json`.
+**HA options** only controls `log_level`. All other settings (adapter, reconnect params, scan duration, scan while audio plays) are managed through the web UI and persisted in `settings.json`.
 
 ### Adapter Selection
 
@@ -606,9 +626,9 @@ Bluetooth link drops
       → Manager: cancel keep-alive, MPD, idle timers
       → Broadcast devices_changed
       → ReconnectService: schedule reconnect
-        → 10s: attempt 1 (quick retry)
-        → 30s: attempt 2 (if quick retry failed)
-        → 45s → 67s → 100s → ... → 300s (capped)
+        → 10s: quick retry
+        → 30s → 60s → 120s → 240s → 300s (capped), if the quick retry failed
+        → each of these waits until nothing has played for a minute
       → On success: restore idle mode, restart MPD
 ```
 
@@ -684,7 +704,7 @@ PulseAudio profile names for HFP differ between backends (native vs oFono). The 
 
 ### BR/EDR-Only Devices: No Live RSSI
 
-BlueZ only provides RSSI from radio scan responses (inquiry or BLE advertisements). BR/EDR-only devices (e.g. Jabra speakerphones, older speakers without BLE) stop responding to inquiry scans once connected. Their RSSI is captured once at discovery time and cannot be refreshed while connected. The UI shows these readings in grey to indicate they are stale. Dual-mode devices (BLE + BR/EDR) continue advertising and get live RSSI updates every 60 seconds.
+BlueZ only provides RSSI from radio scan responses (inquiry or BLE advertisements). BR/EDR-only devices (e.g. Jabra speakerphones, older speakers without BLE) stop responding to inquiry scans once connected. Their RSSI is captured once at discovery time and cannot be refreshed while connected. The UI shows these readings in grey to indicate they are stale. Dual-mode devices (BLE + BR/EDR) continue advertising and get live RSSI updates every 60 seconds, except during playback unless **Scan while audio plays** is on.
 
 ### AVRCP MediaPlayer Discovery Timing
 
