@@ -43,7 +43,7 @@ global.window = {};
 const src = fs.readFileSync(APP_JS, "utf8");
 for (const name of ["escapeHtml", "escapeAttr", "safeJsString",
                     "buildFeatureBadges", "isKnownDevice", "buildDeviceCard",
-                    "_sortDevicesStable",
+                    "_sortDevicesStable", "linkDiagText",
                     "buildAdapterProblem", "notPairingMessage"]) {
   const m = src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n\\}`));
   if (!m) {
@@ -57,6 +57,7 @@ for (const name of ["escapeHtml", "escapeAttr", "safeJsString",
 global.profileLabels = () => "A2DP Sink";
 global.buildCapBadges = () => "";
 global.currentSinks = [];
+global.linkDiag = null;
 
 let failures = 0;
 function check(ok, name, detail) {
@@ -188,6 +189,18 @@ const cards = [
 check(order(cards) === "bose,Jabra,Speaker 2,Speaker 10,Aardvark", "paired by name, scan results last", order(cards));
 check(cards.every((c) => !c.paired || order(cards.map((d) => d === c ? { ...d, connected: true } : d)) === order(cards)),
       "connecting a speaker never moves a card");
+
+// -- Link diagnostics ---------------------------------------------------------
+
+const diag = { enabled: true, sinks: ["s1"], bitpool: 28, bitpool_max: 53, skips: 6, skipped_ms: 1200 };
+check(linkDiagText(diag, "s1") === "Quality 28/53 \u00b7 6 skips in the last minute (1.20 s lost)",
+      "link state with quality and skips", linkDiagText(diag, "s1"));
+check(linkDiagText({ ...diag, bitpool: null, skips: 0 }, "s1") === "No skips in the last minute",
+      "link state before anything went wrong");
+check(linkDiagText({ ...diag, sinks: ["s1", "s2"], bitpool: null, skips: 1 }, "s2").endsWith("all 2 speakers together"),
+      "numbers of two speakers are marked as shared");
+check(linkDiagText(diag, "s2") === "" && linkDiagText({ ...diag, enabled: false }, "s1") === "" && linkDiagText(null, "s1") === "",
+      "no link state for an inactive speaker, or when switched off");
 
 check(notPairingMessage([]) === "", "no hint when nothing was heard");
 check(notPairingMessage(["Bose"]).startsWith("Bose is nearby"), "hint names one speaker");

@@ -553,6 +553,31 @@ def create_api_routes(
         logger.info("Runtime settings updated: %s", manager.config.runtime_settings)
         return web.json_response(manager.config.runtime_settings)
 
+    @routes.get("/api/link-diagnostics")
+    async def get_link_diagnostics(request: web.Request) -> web.Response:
+        """Return whether link diagnostics are on, and the current numbers."""
+        await manager.link_diag.refresh()
+        return web.json_response(manager.link_diag.snapshot())
+
+    @routes.put("/api/link-diagnostics")
+    async def set_link_diagnostics(request: web.Request) -> web.Response:
+        """Switch link diagnostics on or off (restarts the audio service)."""
+        try:
+            enabled = (await request.json())["enabled"]
+        except Exception:
+            enabled = None
+        if not isinstance(enabled, bool):
+            return web.json_response({"error": "enabled must be a boolean"}, status=400)
+        try:
+            await manager.link_diag.set_enabled(enabled)
+        except Exception as e:
+            logger.error("Failed to switch link diagnostics: %s", e)
+            return web.json_response(
+                {"error": "Could not switch link diagnostics. Check add-on logs for details."},
+                status=500,
+            )
+        return web.json_response(manager.link_diag.snapshot())
+
     @routes.get("/api/audio/sinks")
     async def audio_sinks(request: web.Request) -> web.Response:
         """List Bluetooth PulseAudio sinks."""
@@ -853,6 +878,10 @@ def create_api_routes(
             await ws.send_json({
                 "type": "adapter_problem",
                 "problem": manager.adapter_problem,
+            })
+
+            await ws.send_json({
+                "type": "link_diagnostics", **manager.link_diag.snapshot(),
             })
 
             # Replay recent MPRIS/AVRCP events

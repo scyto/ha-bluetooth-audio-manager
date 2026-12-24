@@ -40,6 +40,7 @@ class AppConfig:
     # From settings.json (app UI)
     bt_adapter: str = "auto"
     last_adapter: str = ""  # MAC used last time; reveals a swap in "auto" mode
+    log_level_before_diag: str = ""  # Supervisor log level that Link diagnostics replaced
     auto_reconnect: bool = True
     reconnect_interval_seconds: int = 30
     reconnect_max_backoff_seconds: int = 300
@@ -73,6 +74,7 @@ class AppConfig:
         data = {
             "bt_adapter": self.bt_adapter,
             "last_adapter": self.last_adapter,
+            "log_level_before_diag": self.log_level_before_diag,
             **self.runtime_settings,
         }
         path.write_text(json.dumps(data, indent=2))
@@ -106,6 +108,7 @@ class AppConfig:
                 settings = json.loads(settings_path.read_text())
                 config.bt_adapter = settings.get("bt_adapter", "auto")
                 config.last_adapter = settings.get("last_adapter") or ""
+                config.log_level_before_diag = settings.get("log_level_before_diag") or ""
                 config.auto_reconnect = settings.get("auto_reconnect", True)
                 config.reconnect_interval_seconds = settings.get("reconnect_interval_seconds", 30)
                 config.reconnect_max_backoff_seconds = settings.get("reconnect_max_backoff_seconds", 300)

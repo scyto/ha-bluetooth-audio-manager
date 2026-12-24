@@ -327,6 +327,24 @@
               Maximum delay between reconnection attempts with exponential backoff (60&ndash;3600).
             </div>
           </div>
+
+          <hr>
+
+          <!-- Link diagnostics -->
+          <div class="mb-3">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="setting-link-diagnostics">
+              <label class="form-check-label" for="setting-link-diagnostics">
+                <strong>Link diagnostics</strong>
+              </label>
+            </div>
+            <div class="form-text">
+              Shows on each speaker's card how well the Bluetooth link keeps up, for tracking
+              down dropouts. <strong>Switching this on or off restarts Home Assistant's audio
+              service, which interrupts all playback.</strong> While it is on, the Home Assistant
+              Supervisor also writes debug logs.
+            </div>
+          </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
