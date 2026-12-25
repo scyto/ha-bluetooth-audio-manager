@@ -47,6 +47,7 @@ class RssiBurstGuardTest(unittest.IsolatedAsyncioTestCase):
         manager._running_sinks = set(event_running)
         manager._poll_running_sinks = set(poll_running)
         manager._device_connect_time = {"41:42:00:00:08:75": 1.0}
+        manager._extra_adapters, manager.store = {}, None
         manager.adapter = MagicMock()
         manager.adapter.start_rssi_refresh = AsyncMock()
         manager.adapter.stop_rssi_refresh = AsyncMock()

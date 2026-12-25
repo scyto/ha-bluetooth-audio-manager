@@ -209,12 +209,44 @@ class AVRCPMediaPlayer:
         self._bus = bus
         self._player = MPRISPlayerInterface(command_callback)
         self._adapter_path = adapter_path
+        self._extra_adapter_paths: list[str] = []  # additional adapters in use
         self._registered = False
+
+    async def add_adapter(self, adapter_path: str) -> None:
+        """Receive button commands from speakers on another adapter too."""
+        await self._register_on(adapter_path)
+        self._extra_adapter_paths.append(adapter_path)
+
+    def forget_adapter(self, adapter_path: str) -> None:
+        """An additional adapter is gone, and our registration with it."""
+        if adapter_path in self._extra_adapter_paths:
+            self._extra_adapter_paths.remove(adapter_path)
 
     async def register(self) -> None:
         """Export the player interface and register with BlueZ Media1."""
         self._bus.export(PLAYER_PATH, self._player)
+        await self._register_on(self._adapter_path)
+        self._registered = True
+        for path in self._extra_adapter_paths:
+            await self._register_on(path)
 
+        # Verify the player object is exported locally (no D-Bus round-trip;
+        # the system bus default policy blocks method calls to our own unique
+        # name, but BlueZ has elevated permissions and CAN call us).
+        try:
+            from dbus_next.service import ServiceInterface
+            exported = any(
+                isinstance(iface, MPRISPlayerInterface)
+                for iface in self._bus._path_exports.get(PLAYER_PATH, [])
+            )
+            logger.info(
+                "MPRIS player export check: path=%s exported=%s bus=%s",
+                PLAYER_PATH, exported, self._bus.unique_name,
+            )
+        except Exception as e:
+            logger.debug("MPRIS player export check failed: %s", e)
+
+    async def _register_on(self, adapter_path: str) -> None:
         properties = {
             "PlaybackStatus": Variant("s", "Stopped"),
             "LoopStatus": Variant("s", "None"),
@@ -237,34 +269,15 @@ class AVRCPMediaPlayer:
             "CanControl": Variant("b", True),
         }
 
-        introspection = await self._bus.introspect(BLUEZ_SERVICE, self._adapter_path)
-        proxy = self._bus.get_proxy_object(
-            BLUEZ_SERVICE, self._adapter_path, introspection
-        )
+        introspection = await self._bus.introspect(BLUEZ_SERVICE, adapter_path)
+        proxy = self._bus.get_proxy_object(BLUEZ_SERVICE, adapter_path, introspection)
         media = proxy.get_interface(MEDIA_INTERFACE)
 
         await media.call_register_player(PLAYER_PATH, properties)
-        self._registered = True
         logger.info(
             "AVRCP media player registered at %s on adapter %s (bus %s)",
-            PLAYER_PATH, self._adapter_path, self._bus.unique_name,
+            PLAYER_PATH, adapter_path, self._bus.unique_name,
         )
-
-        # Verify the player object is exported locally (no D-Bus round-trip;
-        # the system bus default policy blocks method calls to our own unique
-        # name, but BlueZ has elevated permissions and CAN call us).
-        try:
-            from dbus_next.service import ServiceInterface
-            exported = any(
-                isinstance(iface, MPRISPlayerInterface)
-                for iface in self._bus._path_exports.get(PLAYER_PATH, [])
-            )
-            logger.info(
-                "MPRIS player export check: path=%s exported=%s bus=%s",
-                PLAYER_PATH, exported, self._bus.unique_name,
-            )
-        except Exception as e:
-            logger.debug("MPRIS player export check failed: %s", e)
 
     def set_playback_status(self, status: str) -> None:
         """Update the MPRIS PlaybackStatus and notify the speaker via AVRCP.
@@ -279,14 +292,14 @@ class AVRCPMediaPlayer:
         if not self._registered:
             return
         try:
-            introspection = await self._bus.introspect(BLUEZ_SERVICE, self._adapter_path)
-            proxy = self._bus.get_proxy_object(
-                BLUEZ_SERVICE, self._adapter_path, introspection
-            )
-            media = proxy.get_interface(MEDIA_INTERFACE)
-            await media.call_unregister_player(PLAYER_PATH)
-        except DBusError as e:
-            logger.debug("Player unregister failed (may already be gone): %s", e)
+            for path in (self._adapter_path, *self._extra_adapter_paths):
+                try:
+                    introspection = await self._bus.introspect(BLUEZ_SERVICE, path)
+                    proxy = self._bus.get_proxy_object(BLUEZ_SERVICE, path, introspection)
+                    media = proxy.get_interface(MEDIA_INTERFACE)
+                    await media.call_unregister_player(PLAYER_PATH)
+                except DBusError as e:
+                    logger.debug("Player unregister failed (may already be gone): %s", e)
         finally:
             self._bus.unexport(PLAYER_PATH, self._player)
             self._registered = False

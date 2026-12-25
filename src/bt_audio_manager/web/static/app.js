@@ -703,7 +703,9 @@ function renderAdaptersModal(adapters) {
     .map((a) => {
       const selectedBadge = a.selected
         ? '<span class="badge bg-success ms-2">In Use</span>'
-        : "";
+        : a.in_use
+          ? '<span class="badge bg-success ms-2">Also In Use</span>'
+          : "";
       const bleScanBadge = a.ble_scanning
         ? '<span class="badge bg-warning ms-2">HA BLE Scanning</span>'
         : "";
@@ -746,7 +748,7 @@ function renderAdaptersModal(adapters) {
               <div class="${friendlyName ? "small text-muted" : "fw-semibold"}">${escapeHtml(techLine)}</div>
               <div class="font-monospace small text-muted">${escapeHtml(a.address)}</div>
             </div>
-            <div class="d-flex align-items-center gap-2">
+            <div class="d-flex align-items-center gap-2${a.in_use && !a.selected ? " flex-wrap justify-content-end" : ""}">
               ${poweredBadge}${selectedBadge}${haManagedBadge}${bleScanBadge}
               ${selectBtn}
             </div>
@@ -1314,7 +1316,55 @@ function openDeviceSettings(address, name, audioProfile, idleMode, kaMethod, pow
   }
   toggleIdleModeOptions();
   toggleMpdConfigVisibility();
+  loadAdapterChoice(address);
   new bootstrap.Modal("#deviceSettingsModal").show();
+}
+
+let _settingsAdapter = "";  // MAC of the adapter the speaker uses now
+
+async function loadAdapterChoice(address) {
+  const group = $("#adapter-choice");
+  group.style.display = "none";
+  let adapters;
+  try {
+    adapters = (await apiGet("/api/adapters")).adapters;
+  } catch (e) {
+    return;  // the other settings work without it
+  }
+  if (address !== _settingsAddress) return;  // another speaker was opened meanwhile
+  const main = adapters.find((a) => a.selected);
+  const assigned = lastDevices?.find((d) => d.address === address && !d.leftover)?.assigned_adapter;
+  const choices = adapters.filter((a) => a.selected || a.powered || a.address === assigned);
+  if (!main || (choices.length < 2 && !assigned)) return;
+
+  const select = $("#setting-adapter");
+  select.replaceChildren(...choices.map((a) => new Option(
+    `${a.name}: ${a.hw_model || a.address}${a.ha_managed ? " (used by Home Assistant)" : ""}`,
+    a.address,
+  )));
+  _settingsAdapter = assigned || main.address;
+  if (!choices.some((a) => a.address === _settingsAdapter)) {
+    select.add(new Option(`${_settingsAdapter} (not connected)`, _settingsAdapter));
+  }
+  select.value = _settingsAdapter;
+  updateMoveButton();
+  group.style.display = "";
+}
+
+function updateMoveButton() {
+  $("#btnMoveSpeaker").disabled = $("#setting-adapter").value === _settingsAdapter;
+}
+
+async function moveSpeaker() {
+  const adapter = $("#setting-adapter").value;
+  bootstrap.Modal.getInstance($("#deviceSettingsModal"))?.hide();
+  try {
+    const res = await apiPost("/api/pair", { address: _settingsAddress, adapter });
+    showToast(res.connected ? "Speaker moved and connected." : "Speaker moved, but it did not connect.",
+      res.connected ? "success" : "warning");
+  } catch (e) {
+    showToast(`Moving the speaker failed: ${e.message}`, "error");
+  }
 }
 
 function toggleIdleModeOptions() {

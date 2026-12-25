@@ -43,6 +43,7 @@ def build(*, address=OLD, bt_adapter="auto", last_adapter="", stored=(SPEAKER,))
     manager._adapter_problem = None
     manager._adapter_unpaired = False
     manager._adapter_restart_task = None
+    manager._extra_adapters = {}
     manager._restart_after_adapter_return = AsyncMock()
     manager.reconnect_service = MagicMock()
     manager.event_bus = MagicMock()

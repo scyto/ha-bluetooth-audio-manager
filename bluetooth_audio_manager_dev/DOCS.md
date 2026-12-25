@@ -270,7 +270,8 @@ Lists all Bluetooth adapters detected on the system. Each adapter shows:
 - Friendly name (resolved from USB hardware model when available)
 - HCI name and modalias
 - MAC address
-- Status badges: *Powered* / *Off*, *In Use*, *HA Bluetooth* (if managed by
+- Status badges: *Powered* / *Off*, *In Use* (*Also In Use* for a second
+  adapter that speakers were moved to), *HA Bluetooth* (if managed by
   HA's Bluetooth integration), *HA BLE Scanning* (if active BLE scanning)
 
 **Recommendation:** Use a dedicated USB Bluetooth adapter that is **not**
@@ -285,6 +286,21 @@ so it survives reboots.
 each start, and adding another adapter can change its choice. Click **Always use
 this** on the adapter in use to lock it in. Your pairings are kept.
 
+**Using a second adapter:** several speakers playing at once can be more than
+one adapter handles. To move a speaker to another adapter:
+
+1. Open **⋮ > Settings** on its card
+2. Put the speaker in pairing mode
+3. Select the adapter under **Bluetooth Adapter** and click **Move**
+
+The speaker is paired again on that adapter and keeps its settings. If it isn't
+found within 40 seconds, it stays where it was. Move it back the same way.
+
+The adapter you selected stays the main one: **Add Device** scans with it, and
+new speakers are paired with it. If it had been picked automatically, it is
+locked in when the first speaker moves away from it. If the second adapter is
+unplugged, only its speakers stop, and they reconnect when it is back.
+
 **If the adapter is unplugged or replaced:** a red error stays on the main page
 until it is resolved, and automatic reconnection to your speakers pauses. Plug
 the original adapter back in and the add-on restarts by itself, or use the
@@ -293,7 +309,8 @@ an adapter, so speakers must be paired again after changing it.
 
 If the selected adapter is missing but your speakers are already paired with
 another one, they keep working. Click **Always use this** on that adapter to
-keep it and clear the error; nothing is unpaired.
+keep it and clear the error; nothing is unpaired. Speakers you moved to a second
+adapter don't depend on the main one.
 
 ## Usage
 

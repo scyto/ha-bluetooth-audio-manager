@@ -11,6 +11,7 @@ from aiohttp import web
 from aiohttp.web import WebSocketResponse
 from dbus_next.errors import DBusError
 
+from ..bluez.adapter import AdapterNotPoweredError, SpeakerAdapterError
 from ..persistence.store import FRIENDLY_NAME_MAX_LEN, normalize_address
 
 if TYPE_CHECKING:
@@ -71,6 +72,8 @@ _BLUEZ_ERROR_MAP = {
 def _friendly_error(e: Exception) -> str:
     """Convert a DBusError or other exception to a user-friendly message."""
     msg = str(e)
+    if isinstance(e, (SpeakerAdapterError, AdapterNotPoweredError)):
+        return msg
     if isinstance(e, DBusError):
         for pattern, friendly in _BLUEZ_ERROR_MAP.items():
             if pattern in msg:
@@ -269,14 +272,21 @@ def create_api_routes(
 
     @routes.post("/api/pair")
     async def pair(request: web.Request) -> web.Response:
-        """Pair and trust a Bluetooth audio device."""
+        """Pair and trust a Bluetooth audio device, on a given adapter if named."""
         address = None
         try:
             body = await request.json()
             address, err = _get_validated_address(body)
             if err:
                 return err
-            result = await manager.pair_device(address)
+            adapter = body.get("adapter") or None
+            if adapter is not None and not (
+                isinstance(adapter, str) and _MAC_RE.match(adapter)
+            ):
+                return web.json_response(
+                    {"error": "adapter must be the MAC address of an adapter"}, status=400
+                )
+            result = await manager.pair_device(address, adapter and adapter.upper())
             return web.json_response(result)
         except Exception as e:
             logger.error("Pair failed for %s: %s", address, e)

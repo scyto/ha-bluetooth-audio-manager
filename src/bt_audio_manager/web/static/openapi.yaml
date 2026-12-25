@@ -271,11 +271,27 @@ paths:
 
         A running scan is stopped first. If the device does not answer, pairing
         is tried once more before the request fails.
+
+
+        With `adapter` the device is paired with that adapter and uses it from
+        then on. It is searched for there for up to 40 seconds, and its pairing
+        with the adapter it used before is removed. If the move fails, it stays
+        where it was.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/AddressRequest" }
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/AddressRequest"
+                - type: object
+                  properties:
+                    adapter:
+                      type: string
+                      description: >
+                        MAC address of the adapter to pair with. Defaults to the
+                        one the device already uses, or the main adapter.
+                      example: "AA:BB:CC:DD:EE:01"
       responses:
         "200":
           description: Pairing completed.
@@ -1124,6 +1140,11 @@ components:
         mpd_port: { type: integer, nullable: true }
         mpd_hw_volume: { type: integer }
         avrcp_enabled: { type: boolean }
+        assigned_adapter:
+          type: string
+          description: >
+            MAC address of the additional adapter the device was paired with.
+            Empty when it uses the main adapter.
 
     IdleMode:
       type: string
@@ -1201,6 +1222,9 @@ components:
         mpd_port: { type: integer, nullable: true }
         mpd_hw_volume: { type: integer }
         avrcp_enabled: { type: boolean }
+        adapter:
+          type: string
+          description: MAC address of the additional adapter, set by `POST /api/pair`; empty for the main one.
         friendly_name:
           type: string
           description: Present in the PUT response; empty when none is set.
@@ -1288,7 +1312,14 @@ components:
         discovering: { type: boolean }
         selected:
           type: boolean
-          description: The adapter this add-on is currently using.
+          description: The main adapter this add-on is currently using.
+        in_use:
+          type: boolean
+          description: The main adapter, or another one that devices were paired with.
+        assigned_devices:
+          type: array
+          items: { type: string }
+          description: Addresses of the devices that use this adapter.
         locked:
           type: boolean
           description: Chosen by MAC address rather than picked by `auto`.

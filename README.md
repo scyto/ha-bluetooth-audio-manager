@@ -30,7 +30,7 @@ This app gives you a point-and-click UI right in the HA sidebar. Scan, pair, con
   -  this is not designed for multiroom audio, please use [Multiroom Audio App for HAOS](https://github.com/chrisuthe/Multi-SendSpin-Player-Container)
 - **AVRCP media buttons** — per-device toggle for hardware volume buttons and play/pause/skip tracking
 - **REST API with built-in Swagger UI** — connect, disconnect, and control devices from HA automations, scripts, and dashboard buttons; the add-on generates the `rest_command` config for you ([guide](docs/api.md))
-- **Multi-adapter support** — detects all Bluetooth adapters with friendly USB device names; switch between them from the UI
+- **Multi-adapter support** — detects all Bluetooth adapters with friendly USB device names; switch between them from the UI, or spread speakers over several
 - **Real-time monitoring** — live Events view for AVRCP/MPRIS/Transport events, plus a filterable Logs viewer with text search
 - **Dark mode** — automatic system theme detection
 - **Safe BLE coexistence** — uses Classic Bluetooth (BR/EDR) only; HA's BLE integrations (sensors, beacons, ESPHome proxies) continue working without interference
@@ -62,7 +62,7 @@ This app gives you a point-and-click UI right in the HA sidebar. Scan, pair, con
 
 ## Limitations
 
-- **Single active adapter** — one Bluetooth adapter active at a time (switchable in settings, requires add-on restart)
+- **One main adapter** — scanning and new pairings use the adapter selected in settings (switching requires an add-on restart); speakers can be moved to further adapters
   - recommended to use a dedicated adapater that is left unmanaged by HAOS, however combined adapter should work, YMMV
 - **No multiroom sync** — each speaker is an independent PulseAudio sink; synchronized grouped playback is outside the scope of this add-on, if you want something that does this please consider [Multiroom Audio App for HAOS](https://github.com/chrisuthe/Multi-SendSpin-Player-Container)
 - **No audio receiving** — streams audio *to* speakers only. Cannot receive audio *from* Bluetooth devices (e.g., a phone streaming music to HA)

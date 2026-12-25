@@ -47,6 +47,7 @@ class AdapterLifecycleTest(unittest.IsolatedAsyncioTestCase):
         manager._adapter_restart_task = None
         manager._adapter_problem = None
         manager._adapter_unpaired = False
+        manager._extra_adapters, manager.store = {}, None
         manager.reconnect_service = MagicMock()
         manager.event_bus = MagicMock()
         manager._broadcast_status = MagicMock()
