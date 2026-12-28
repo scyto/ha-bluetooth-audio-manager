@@ -156,6 +156,7 @@ immediately, without restarting the add-on.
 | Max Reconnect Backoff | 300 s | 60–3600 s |
 | Scan Duration | 30 s | 5–120 s |
 | Scan while audio plays | Off | toggle |
+| Prefer 44.1 kHz | Off | toggle |
 | Link diagnostics | Off | toggle |
 
 - **Force Reconnection** — keep calling paired speakers that lost their
@@ -176,6 +177,16 @@ immediately, without restarting the add-on.
   cause short dropouts. Turn this on to keep scanning during playback. Many
   speakers don't answer the scan while connected, so they may still show no
   signal strength.
+- **Prefer 44.1 kHz** — whoever opens the Bluetooth audio stream chooses its
+  sample rate. When the app connects a speaker, that is normally 44.1 kHz. Some
+  speakers choose 48 kHz when they connect by themselves, for example after being
+  switched on. That plays fine, but needs about 9 % more radio time, which can
+  matter when several speakers share an adapter. With this on, the app disconnects
+  such a speaker and connects it again. It is silent for about 15 seconds. If MPD
+  was playing, it then starts the same station or song again at the same volume.
+  If the speaker chooses 48 kHz again, the app tries once more and then leaves it
+  alone. Applies the next time a speaker connects or the app starts, and only to
+  the SBC codec.
 - **Link diagnostics** — shows on each speaker's card how well the Bluetooth
   link keeps up, for tracking down dropouts. **Switching it on or off restarts
   Home Assistant's audio service, which interrupts all playback.** It works by

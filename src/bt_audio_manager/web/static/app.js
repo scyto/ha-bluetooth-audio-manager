@@ -1193,6 +1193,7 @@ async function openSettingsModal() {
     $("#setting-reconnect-max-backoff").value = data.reconnect_max_backoff_seconds;
     $("#setting-scan-duration").value = data.scan_duration_seconds;
     $("#setting-scan-while-playing").checked = data.scan_while_playing;
+    $("#setting-a2dp-prefer-44k").checked = data.a2dp_prefer_44k;
     // Asks the Supervisor, so it can fail without the other settings failing
     const diagToggle = $("#setting-link-diagnostics");
     diagToggle.checked = false;
@@ -1222,6 +1223,7 @@ async function saveSettings() {
     reconnect_max_backoff_seconds: parseInt($("#setting-reconnect-max-backoff").value, 10),
     scan_duration_seconds: parseInt($("#setting-scan-duration").value, 10),
     scan_while_playing: $("#setting-scan-while-playing").checked,
+    a2dp_prefer_44k: $("#setting-a2dp-prefer-44k").checked,
   };
   try {
     await apiPut("/api/settings", settings);

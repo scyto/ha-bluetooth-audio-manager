@@ -64,7 +64,7 @@ def build():
     m._mpd_instances, m.managed_devices, m._connecting = {}, {}, set()
     for name in ("_a2dp_attempts", "_device_connect_time", "_last_signaled_volume",
                  "_last_pa_volume", "_device_lifecycle_locks", "_connected_rssi",
-                 "_rssi_timestamp", "_keepalives"):
+                 "_rssi_timestamp", "_keepalives", "_rate_fix_attempts", "_rate_fix_playback"):
         setattr(m, name, {})
     m._last_rssi_refresh_start = 0.0
     m._clear_auto_reconnect_suppression = MagicMock()

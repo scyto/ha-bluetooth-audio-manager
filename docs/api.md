@@ -371,7 +371,7 @@ add-on's own **API Reference** (`/api/docs`). A summary of what is available:
 | --- | --- |
 | Devices | List, scan, pair, connect, disconnect, force-reconnect, forget |
 | Device settings | Speaker name, idle mode, keep-alive, MPD instance and port, AVRCP toggle |
-| App settings | Force Reconnection, reconnect interval and backoff, scan duration, scan while audio plays |
+| App settings | Force Reconnection, reconnect interval and backoff, scan duration, scan while audio plays, prefer 44.1 kHz |
 | Adapters | List adapters, switch the active one, restart the add-on |
 | Audio | List Bluetooth PulseAudio sinks with volume, sample rate, codec info |
 | Status | Health, version, adapter info, combined state for polling |

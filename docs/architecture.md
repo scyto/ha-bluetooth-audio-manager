@@ -442,6 +442,14 @@ On app startup, `reconnect_all()` reconnects stored devices with `auto_connect=t
 
 This never disturbs a device that is already connected: BlueZ holds the Bluetooth link across an add-on restart, and the reconnect loop skips anything already reporting connected. The setting governs whether the add-on *initiates* a connection — it never tears one down.
 
+### Prefer 44.1 kHz
+
+The side that opens the A2DP stream picks its sample rate. PulseAudio picks 44.1 kHz, but some speakers that connect by themselves pick 48 kHz. With `a2dp_prefer_44k` on (off by default), the manager reads the rate from the `Configuration` of the speaker's `MediaTransport1` three seconds after it was set up. An SBC stream at 48 kHz is replaced by disconnecting the speaker and connecting it from the app, at most twice in ten minutes.
+
+Re-opening only the A2DP stream is not enough: PulseAudio switches to 44.1 kHz, but some speakers keep decoding at 48 kHz and play too fast.
+
+MPD is stopped before the disconnect, so that PulseAudio does not move its stream to another speaker. If it was playing, its queue and volume are kept in memory and handed to the next daemon, even if the speaker takes a few attempts to come back. A disconnect by the user drops them.
+
 ---
 
 ## Web UI & API
@@ -563,7 +571,7 @@ Three-tier configuration with fallback:
 
 Runtime settings live under `addon_config` (`/config/`) so they survive a reinstall; `/data/settings.json` is the legacy path and is migrated on first read. `options.json` stays in `/data/` because the Supervisor injects it there.
 
-**HA options** only controls `log_level`. All other settings (adapter, reconnect params, scan duration, scan while audio plays) are managed through the web UI and persisted in `settings.json`.
+**HA options** only controls `log_level`. All other settings (adapter, reconnect params, scan duration, scan while audio plays, prefer 44.1 kHz) are managed through the web UI and persisted in `settings.json`.
 
 ### Adapter Selection
 

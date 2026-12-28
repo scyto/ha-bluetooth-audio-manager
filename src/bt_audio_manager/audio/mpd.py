@@ -414,6 +414,47 @@ class MPDManager:
                 self._disconnect_client()
             return False
 
+    async def playing_now(self) -> dict | None:
+        """The queue, the song and the volume while MPD plays, else None."""
+        await self._ensure_connected()
+        if not self._client:
+            return None
+        try:
+            status = await self._client.status()
+            if status.get("state") != "play":
+                return None
+            queue = [song["file"] for song in await self._client.playlistinfo()]
+            return {"queue": queue, "song": status.get("song", "0"), "volume": status.get("volume")}
+        except Exception as e:
+            logger.debug("MPD queue not readable (port %d): %s", self._port, e)
+            if self._is_connection_error(e):
+                self._disconnect_client()
+            return None
+
+    async def resume(self, saved: dict) -> bool:
+        """Play on a new daemon what playing_now() returned from the last one.
+
+        Does nothing if the new daemon has been given something already.
+        """
+        await self._ensure_connected()
+        if not self._client:
+            return False
+        try:
+            if int((await self._client.status()).get("playlistlength", 0)):
+                return False
+            # Before playing: a new daemon starts at 100 %
+            if saved["volume"] is not None:
+                await self._client.setvol(int(saved["volume"]))
+            for uri in saved["queue"]:
+                await self._client.add(uri)
+            await self._client.play(saved["song"])
+            return True
+        except Exception as e:
+            logger.warning("MPD could not resume playback (port %d): %s", self._port, e)
+            if self._is_connection_error(e):
+                self._disconnect_client()
+            return False
+
     async def set_volume(self, vol_pct: int) -> None:
         """Set MPD volume (0-100)."""
         await self._ensure_connected()
