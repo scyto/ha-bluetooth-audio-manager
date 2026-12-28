@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 try:
     from bt_audio_manager.audio.mpd import MPDManager
+    from bt_audio_manager.config import AppConfig
     from bt_audio_manager.manager import BluetoothAudioManager
 except OSError as exc:  # libpulse.so.0 is absent on non-Linux dev machines
     raise unittest.SkipTest(f"libpulse not available: {exc}") from exc
@@ -80,6 +81,7 @@ class TestRestartDecision(unittest.IsolatedAsyncioTestCase):
 
     def build(self, instance, *, mpd_enabled=True):
         manager = BluetoothAudioManager.__new__(BluetoothAudioManager)
+        manager.config = AppConfig()
         manager.store = FakeStore(mpd_enabled)
         manager.pulse = None
         manager._mpd_instances = {ADDR: instance}
@@ -224,6 +226,7 @@ class TestStartSerialisation(unittest.IsolatedAsyncioTestCase):
 
     async def test_concurrent_starts_run_one_at_a_time(self):
         manager = BluetoothAudioManager.__new__(BluetoothAudioManager)
+        manager.config = AppConfig()
         manager._mpd_start_locks = {}
         active = 0
         peak = 0

@@ -97,6 +97,9 @@ class BluetoothAudioManager:
     ADAPTER_WAIT_INTERVAL = 5  # seconds between looks for a usable adapter
     MPD_SELF_HEAL_GRACE = 10  # seconds MPD must be missing before self-heal steps in
     MPD_SELF_HEAL_COOLDOWN = 30  # min seconds between MPD self-heal attempts per device
+    A2DP_RATE_CHECK_DELAY = 3  # seconds after connecting before the sample rate is read
+    A2DP_RATE_FIX_ATTEMPTS = 2  # reconnects per speaker within A2DP_RATE_FIX_WINDOW
+    A2DP_RATE_FIX_WINDOW = 600  # seconds; also how long interrupted playback is remembered
     RSSI_REFRESH_INTERVAL = 60  # seconds between silent discovery bursts
     RSSI_REFRESH_DURATION = 5   # seconds per silent discovery burst
     MAX_RECENT_EVENTS = 50  # ring buffer size for MPRIS/AVRCP events
@@ -119,6 +122,9 @@ class BluetoothAudioManager:
         self._mpd_start_locks: dict[str, asyncio.Lock] = {}  # addr → serialises MPD starts
         self._mpd_self_heal_at: dict[str, float] = {}  # addr → monotonic time of last self-heal
         self._mpd_missing_since: dict[str, float] = {}  # addr → monotonic time MPD was first seen missing
+        self._rate_fix_running: set[str] = set()  # addrs being checked or reconnected for 44.1 kHz
+        self._rate_fix_attempts: dict[str, list[float]] = {}  # addr → monotonic times of those reconnects
+        self._rate_fix_playback: dict[str, tuple[float, dict]] = {}  # addr → (monotonic time, what it played)
         self._last_avrcp_device: tuple[str, float] | None = None  # (addr, timestamp)
         self.media_player: AVRCPMediaPlayer | None = None
         self.managed_devices: dict[str, BluezDevice] = {}
@@ -1705,6 +1711,8 @@ class BluetoothAudioManager:
 
         # Suppress auto-reconnect for this user-initiated disconnect
         self._suppress_auto_reconnect(address)
+        if address not in self._rate_fix_running:
+            self._rate_fix_playback.pop(address, None)
 
         try:
             device = await self._get_or_create_device(address)
@@ -1759,6 +1767,8 @@ class BluetoothAudioManager:
         self._last_signaled_volume.pop(address, None)
         self._last_pa_volume.pop(address, None)
         self._device_lifecycle_locks.pop(address, None)
+        self._rate_fix_attempts.pop(address, None)
+        self._rate_fix_playback.pop(address, None)
         self._connecting.discard(address)
         self._clear_auto_reconnect_suppression(address)
         # Cancel reconnection
@@ -2830,6 +2840,75 @@ class BluetoothAudioManager:
                 return
             await self._apply_idle_mode(address)
             await self._start_mpd_if_enabled(address)
+
+    # -- Prefer 44.1 kHz --
+    #
+    # Whoever opens the A2DP stream picks its sample rate.  PulseAudio picks
+    # 44.1 kHz, but some speakers that connect by themselves pick 48 kHz.  SBC
+    # then needs about 9 % more radio time, which matters with several
+    # speakers on one adapter, and 44.1 kHz music is resampled.
+
+    _SBC_RATES = {0x80: 16000, 0x40: 32000, 0x20: 44100, 0x10: 48000}  # A2DP spec, table 4.2
+
+    async def _sbc_sample_rate(self, address: str) -> int | None:
+        """Sample rate of the speaker's stream; None without a stream or with another codec."""
+        from .bluez.constants import BLUEZ_SERVICE, OBJECT_MANAGER_INTERFACE
+
+        intro = await self.bus.introspect(BLUEZ_SERVICE, "/")
+        proxy = self.bus.get_proxy_object(BLUEZ_SERVICE, "/", intro)
+        objects = await proxy.get_interface(OBJECT_MANAGER_INTERFACE).call_get_managed_objects()
+        dev_fragment = f"/dev_{address.replace(':', '_').upper()}/"
+        for path, ifaces in objects.items():
+            transport = ifaces.get("org.bluez.MediaTransport1")
+            if transport is None or dev_fragment not in path:
+                continue
+            configuration = _dbus_val(transport.get("Configuration"))
+            if _dbus_val(transport.get("Codec")) == 0 and configuration:
+                return self._SBC_RATES.get(configuration[0] & 0xF0)
+        return None
+
+    async def _check_a2dp_rate_later(self, address: str) -> None:
+        await asyncio.sleep(self.A2DP_RATE_CHECK_DELAY)
+        # Several setup paths can ask for the same speaker at once
+        if address in self._rate_fix_running or address in self._connecting:
+            return
+        if time.time() - self._device_connect_time.get(address, 0) < self.A2DP_RATE_CHECK_DELAY:
+            return  # asked for an earlier connection; this one gets its own check
+        self._rate_fix_running.add(address)
+        try:
+            if await self._sbc_sample_rate(address) == 48000:
+                await self._reconnect_for_44k(address)
+        except Exception as e:
+            logger.warning("44.1 kHz check failed for %s: %s", address, e)
+        finally:
+            self._rate_fix_running.discard(address)
+
+    async def _reconnect_for_44k(self, address: str) -> None:
+        """Disconnect a speaker and connect it from here, then play on.
+
+        Re-opening only the stream is not enough: PulseAudio then switches to
+        44.1 kHz, but some speakers stay at 48 kHz and play too fast.
+        """
+        now = time.monotonic()
+        attempts = [t for t in self._rate_fix_attempts.get(address, [])
+                    if now - t < self.A2DP_RATE_FIX_WINDOW]
+        if len(attempts) >= self.A2DP_RATE_FIX_ATTEMPTS:
+            logger.warning("%s keeps choosing 48 kHz, leaving it at that", address)
+            return
+        self._rate_fix_attempts[address] = [*attempts, now]
+        logger.info("%s chose 48 kHz, reconnecting it for 44.1 kHz", address)
+
+        # The next MPD daemon starts empty.  It picks this up whether the
+        # speaker is back at once or only after more attempts.
+        mpd = self._mpd_instances.get(address)
+        playback = await mpd.playing_now() if mpd and mpd.is_running else None
+        if playback:
+            self._rate_fix_playback[address] = (now, playback)
+        # Stopped first, or PulseAudio moves the stream to another speaker
+        async with self._device_lock(address):
+            await self._stop_mpd(address)
+        if await self.force_reconnect_device(address):
+            logger.info("%s is back at %s Hz", address, await self._sbc_sample_rate(address))
 
     async def _log_transport_properties(self, address: str) -> bool:
         """Enumerate BlueZ objects to find and log MediaTransport1 for a device.
@@ -3976,6 +4055,10 @@ class BluetoothAudioManager:
             self._mpd_start_locks[address] = lock
         async with lock:
             await self._start_mpd_if_enabled_locked(address)
+        # Every way of connecting ends here once the speaker has its sink,
+        # with or without MPD.
+        if self.config.a2dp_prefer_44k:
+            self._fire_and_forget(self._check_a2dp_rate_later(address))
 
     async def _start_mpd_if_enabled_locked(self, address: str) -> None:
         settings = self.store.get_device_settings(address)
@@ -4027,6 +4110,11 @@ class BluetoothAudioManager:
             await self._init_mpd_volume(address, mpd, sink_name)
         except Exception as e:
             logger.warning("MPD start failed for %s: %s", address, e)
+            return
+        interrupted_at, playback = self._rate_fix_playback.pop(address, (0, None))
+        if playback and time.monotonic() - interrupted_at < self.A2DP_RATE_FIX_WINDOW:
+            if await mpd.resume(playback):
+                logger.info("Resumed playback on %s", address)
 
     async def _wake_sink(self, sink_name: str) -> bool:
         """End a Power Save suspend for an MPD that wants to play."""

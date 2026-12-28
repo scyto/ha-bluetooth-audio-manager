@@ -1270,6 +1270,13 @@ components:
             Keep running the once-a-minute signal strength scan while a
             Bluetooth speaker plays. Off by default because the scan can cause
             short dropouts. Scans started with `/api/scan` are not affected.
+        a2dp_prefer_44k:
+          type: boolean
+          default: false
+          description: >
+            Reconnect a speaker that connected by itself and chose 48 kHz, so
+            that it uses 44.1 kHz. Only SBC streams are affected. Applies the
+            next time a speaker connects.
 
     Adapter:
       type: object
